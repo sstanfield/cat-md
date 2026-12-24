@@ -111,7 +111,7 @@ A three-stage pipeline, all in one crate, no async, no streaming complexity:
   input text
       │
       ▼
- ┌─────────┐   line-oriented scan, two passes for tables
+ ┌─────────┐   line-oriented scan, one-line lookahead for tables
  │  parser  │   text ──► Block tree (AST)
  └─────────┘
       │            blocks: Heading, Paragraph, List, Quote, CodeFence,
@@ -143,14 +143,15 @@ src/
     mod.rs       the AST (Document/Block/Inline) + parse() entry
     block.rs     block-level parser (line scanner)
     inline.rs    inline-span parser (character scanner)
-    tables.rs    GFM pipe-table detection, delimiter/alignment parsing (M3)
+    tables.rs    GFM pipe-table detection, delimiter/alignment parsing
   render/
     mod.rs       render(input, &Opts) -> String: flatten + color policy
     blocks.rs    per-block renderers
-    table.rs     table layout algorithm (the important one, M3)
+    table.rs     table layout algorithm (the important one)
 tests/
   golden.rs      golden harness; BLESS=1 regenerates expectations
   golden/        *.md input + *.plain.txt / *.color.txt expectations
+  table_sweep.rs grid-rectangularity sweep over widths 20..=200
 ```
 
 Everything is synchronous and single-threaded; documents are read fully into
@@ -279,9 +280,8 @@ humans write so it's readable", not "be spec-exact". The subset above is
 ~1.5–2.5k lines of straightforward, heavily testable code:
 
 - **Block parser**: line-oriented state machine (one pass over lines with
-  a small lookahead buffer). Tables are detected with a two-line lookahead
-  (candidate row + delimiter row), which is why parsing is done in two
-  passes over the line array rather than one streaming pass.
+  a one-line lookahead: a candidate table row is a header only when the
+  *next* line is its delimiter row, with matching cell counts).
 - **Inline parser**: recursive-descent character scanner over a slice,
   with a delimiter-run stack for `*`/`_` (simplified: handle matched pairs
   with the common-rule that runs of different lengths pair up; ambiguous
@@ -296,7 +296,8 @@ content): no lazy blockquote continuation; no indented four-space code
 blocks; list siblings must match indent, marker kind and delimiter;
 ordered lists honor the first item's number and then count sequentially
 (GFM behavior); tabs expand to four-column stops at parse time; output
-fences are normalized to backticks.
+fences are normalized to backticks; tables may interrupt paragraphs, and
+a table body ends at a blank line or another block start.
 
 ---
 
@@ -307,48 +308,66 @@ fences are normalized to backticks.
 ### 7.1 Parsing (`md/tables.rs`)
 
 1. A table is a line whose next line is a *delimiter row*: cells matching
-   `^:?-+:?$` (after trimming), with the same cell count ±1.
+   `^:?-+:?$` (after trimming) with **exactly the same cell count** as the
+   candidate header row. The delimiter row must contain a pipe: that keeps
+   `text` followed by `---` a setext heading instead of a one-column
+   table, which is the common case worth protecting.
 2. Alignment per column from the delimiter: `:---` left, `---:` right,
-   `:--:` center, `---` default (left for text, right for numeric columns
-   is a v2 nicety, not v1 — v1 keeps explicit-only alignment).
-3. Cell text is split on unescaped `|` (GFM: pipes inside code spans still
-   split cells; `\|` is the escape). Leading/trailing empty cells from
-   edge pipes are trimmed.
+   `:--:` center, `---` left (alignment is explicit-only; no numeric
+   auto-align in v1).
+3. Cell text is split on unescaped `|`: `\|` is a literal pipe inside a
+   cell, `\\` a literal backslash, any other escape stays verbatim for
+   the inline parser. Edge pipes are stripped only when unescaped (a row
+   ending in `\|` keeps its pipe as content). Rows with too few cells are
+   padded with empty cells; rows with too many merge the excess into the
+   last cell — the grid stays rectangular without dropping content.
 4. Every cell's text goes through the inline parser, so `**bold**` and
    `` `code` `` work inside cells.
 
 ### 7.2 Layout
 
-Let `W` = output width, `B` = border overhead per column (2 for `| x ` in
-utf8/ascii mode; 4 total per column with separators, 0 with `--border none`).
+Let `W` = available width (output width minus indent), `ncols` = column
+count. Border overhead: `3·ncols + 1` for bordered styles (`| a | b |`
+has 3 columns of overhead per column plus one edge); `2·(ncols − 1)` for
+`--border none` (columns join with two spaces, no edges).
 
-1. **Measure**: for each column, `nat[i]` = max printable width of its
-   rendered cells (min 1, plus header).
-2. **Fit test**: `sum(nat) + borders ≤ W` → render single-line rows, pad
-   to `nat[i]`, apply per-column alignment inside the cell box. Done —
+1. **Measure**: for each column, `nat[i]` = max display width of its
+   rendered (unwrapped) cells, minimum 1.
+2. **Fit test**: `sum(nat) ≤ W − overhead` → render as-is, pad to
+   `nat[i]`, apply per-column alignment inside the cell box. Done —
    this is the common case.
-3. **Shrink (water-filling)**: otherwise iteratively reduce the widest
-   column by the deficit until `sum ≤ W`, with floor `floor[i]` =
-   longest unbreakable word in column `i` (capped at, say, `W/4`; words
-   longer than the floor get hard-split mid-word). Columns shrink in
-   proportion to their excess over the floor so wide text columns absorb
-   the cut and narrow numeric columns survive intact.
+3. **Shrink (water-filling)**: otherwise reduce column widths in
+   proportion to their excess over a floor until the total fits, with
+   `floor[i]` = longest unbreakable word in column `i`, capped at
+   `budget/ncols` so no column starves the others — but never below the
+   column's widest single character: a column narrower than one of its
+   characters would emit that character on a line of its own and the grid
+   would go ragged. Integer rounding can stall the proportional step;
+   a fallback shaves the widest column above its floor.
 4. **Wrap**: each cell's inline content is wrapped to its column's final
    width using the shared `width.rs` word-wrapper (breaks on spaces, then
-   hyphens, then hard-splits). Row height = max wrapped-line count among
-   its cells; shorter cells pad with blank lines (alignment preserved).
+   hyphens, then hard-splits; the fit check counts the pending space).
+   Row height = max wrapped-line count among its cells; shorter cells pad
+   with blank lines (alignment preserved). Header and body rows go
+   through the same grid-row emitter.
+
+**Documented edge**: when the budget cannot hold every column at its
+floor (absurdly narrow terminals, or tables with many columns), the grid
+overflows the width rather than going ragged or dropping content.
+Rectangularity is the invariant that never bends; fit follows when it can.
 
 ### 7.3 Borders and output
 
 - `--border utf8` (default): `┌─┬─┐ │ ├─┼─┤ └─┴─┘` grid, borders dimmed.
 - `--border ascii`: `+--+ | +-+ +--+`, for maximum compatibility.
-- `--border none`: column-aligned text only (nice for `less -S` and diffs).
-- Header row is bold; body rows normal. With `--border none` the header is
-  separated by a `────` rule instead of a top border.
+- `--border none`: column-aligned text only, columns joined with two
+  spaces (nice for `less -S` and diffs); the header is separated from
+  the body by a `────` rule (`----` with `--border ascii`).
+- Header row is bold; body rows normal.
 - Column separator cells keep one space padding each side in bordered
   modes, so content never touches a border character.
 
-Worked example (width 40, wrapping case) will be covered by golden tests.
+Worked examples live in `tests/golden/tables.*` (blessed by eye).
 
 ---
 
@@ -426,20 +445,24 @@ renderer side of this design is unchanged either way, because the AST in
 
 ## 10. Testing strategy
 
-- **Golden tests** (`tests/golden/*.md` → `*.expected.txt`): the primary
-  correctness tool. Two variants per case: plain (no color — easy to read
-  diffs) and color (escapes compared exactly). A tiny in-repo harness
-  (~50 lines, no `insta` dev-dependency) runs them: `cargo test` compares
-  rendered output to the expected file; a `--bless` mode rewrites
-  expectations after visual review.
+- **Golden tests** (`tests/golden/*.md` → `*.plain.txt` / `*.color.txt`):
+  the primary correctness tool. Two variants per case: plain (no color —
+  easy to read diffs) and color (escapes compared exactly). A tiny
+  in-repo harness runs them: `cargo test` compares rendered output to the
+  expectation files; `BLESS=1 cargo test` rewrites them after visual
+  review, never blindly. The harness also asserts no golden line exceeds
+  the render width.
+- **Sweep test** (`tests/table_sweep.rs`): table grids stay rectangular
+  at every width from 20 to 200, in all border styles and with color on
+  or off (measured with SGR escapes removed).
 - **Property-ish tests**: "no content is lost" — every alphanumeric token
   of the input appears in the plain rendering (except explicitly dropped
   markup like HTML tags and image syntax); no output line exceeds the
-  configured width (except unbreakable words); table grids are rectangular
-  at every width from 20 to 200 (fuzz-ish sweep over widths in tests).
+  configured width.
 - **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
-  unicode-width), delimiter-row detection, alignment parsing, water-filling
-  shrink, escape handling.
+  unicode-width; wide characters in columns narrower than themselves),
+  delimiter-row detection, alignment parsing, water-filling shrink with
+  floors, escape handling.
 - **Hand-check corpus**: a `corpus/` directory of real-world-ish Markdown
   (READMEs, GFM docs, CJK docs) rendered manually during development —
   not part of CI, part of the eye test.

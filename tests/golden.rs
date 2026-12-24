@@ -8,6 +8,7 @@ use std::{env, fs, path::Path};
 
 use cat_md::args::{BorderStyle, LinksMode};
 use cat_md::render::{self, Opts};
+use cat_md::width::str_width;
 
 /// Width used by golden tests; the table sweep test covers other widths.
 const WIDTH: usize = 80;
@@ -46,6 +47,16 @@ fn golden_cases() {
     for case in &cases {
         let input = fs::read_to_string(case)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", case.display()));
+        // No golden line may exceed the render width, color or not.
+        let plain = render::render(&input, &opts(false));
+        for line in plain.lines() {
+            let w = str_width(line);
+            assert!(
+                w <= WIDTH,
+                "{}: line {line:?} is {w} wide, over {WIDTH}",
+                case.display()
+            );
+        }
         for (color, ext) in [(false, "plain.txt"), (true, "color.txt")] {
             let expected_path = case.with_extension(ext);
             let actual = render::render(&input, &opts(color));

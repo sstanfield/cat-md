@@ -41,7 +41,10 @@ pub fn wrap_spans(spans: &[Span], width: usize) -> Vec<StyledLine> {
             Token::Space { style: st } => space = Some(st),
             Token::Word { text, style } => {
                 let tw = str_width(text);
-                if cur_w + tw > width && !cur.is_empty() {
+                // The fit check must count the pending space: without it
+                // "abcd e" at width 5 emits "abcd e" (6 columns).
+                let pending = if space.is_some() { 1 } else { 0 };
+                if cur_w + pending + tw > width && !cur.is_empty() {
                     lines.push(std::mem::take(&mut cur));
                     cur_w = 0;
                     space = None; // the break eats the pending space
@@ -68,13 +71,27 @@ pub fn wrap_spans(spans: &[Span], width: usize) -> Vec<StyledLine> {
                         };
                         let (chunk, remainder) = split_at_width(rest, avail);
                         if chunk.is_empty() {
-                            // Zero-width char at the split point; consume
-                            // it rather than spin forever.
-                            let (_, remainder) = split_at_width(rest, 1);
-                            if remainder.is_empty() {
+                            // A character wider than the space left:
+                            // nothing fits. Break to a fresh line and
+                            // emit the character alone. A column cannot
+                            // do better than its widest character; table
+                            // layout keeps grids rectangular by flooring
+                            // columns at that width (render/table.rs).
+                            if !cur.is_empty() {
+                                lines.push(std::mem::take(&mut cur));
+                                cur_w = 0;
+                                space = None;
+                            }
+                            let Some(first) = rest.chars().next() else {
+                                break; // defensive: rest is never empty here
+                            };
+                            let end = first.len_utf8();
+                            cur.push(Span::new(rest[..end].to_string(), style));
+                            cur_w = str_width(&rest[..end]);
+                            rest = &rest[end..];
+                            if rest.is_empty() {
                                 break;
                             }
-                            rest = remainder;
                             continue;
                         }
                         cur.push(Span::new(chunk, style));
@@ -93,11 +110,11 @@ pub fn wrap_spans(spans: &[Span], width: usize) -> Vec<StyledLine> {
     }
     // Tokenizing splits styled runs into words; merge adjacent spans of
     // equal style so emitted output (and golden diffs) stay compact.
-    lines.into_iter().map(merge_line).collect()
+    lines.into_iter().map(merge_spans).collect()
 }
 
 /// Merge adjacent spans whose styles are equal.
-fn merge_line(line: StyledLine) -> StyledLine {
+pub fn merge_spans(line: StyledLine) -> StyledLine {
     let mut out: StyledLine = Vec::with_capacity(line.len());
     for span in line {
         match out.last_mut() {
@@ -271,6 +288,45 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].len(), 1); // one run, not two words
         assert_eq!(lines[0][0].text, "bold text");
+    }
+
+    #[test]
+    fn wrap_counts_the_pending_space_in_the_fit_check() {
+        // Regression: "abcd e" at width 5 used to emit "abcd e" (6 wide)
+        // because the fit check ignored the space before the word.
+        let spans = [Span::plain("abcd e")];
+        let lines = wrap_spans(&spans, 5);
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|l| l.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, ["abcd", "e"]);
+        assert!(lines.iter().all(|l| spans_width(l) <= 5));
+        // A word that fits with its space stays on the line.
+        let spans = [Span::plain("ab cd")];
+        let lines = wrap_spans(&spans, 5);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(spans_width(&lines[0]), 5);
+    }
+
+    #[test]
+    fn wrap_terminates_on_wide_chars_in_narrow_columns() {
+        // A width-2 character cannot fit a width-1 column: it goes on
+        // a line alone. This must terminate, not spin (regression).
+        let spans = [Span::plain("田中")];
+        let lines = wrap_spans(&spans, 1);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0][0].text, "田");
+        assert_eq!(lines[1][0].text, "中");
+        // Mixed content: ASCII chars stay on their own lines, the wide
+        // char alone; nothing spins and nothing is dropped.
+        let spans = [Span::plain("a田b")];
+        let lines = wrap_spans(&spans, 1);
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|l| l.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, ["a", "田", "b"]);
     }
 
     #[test]

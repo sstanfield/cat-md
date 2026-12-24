@@ -3,10 +3,11 @@
 
 use crate::ansi::{Fg, Span, Style};
 use crate::args::{BorderStyle, LinksMode};
-use crate::md::{Block, Cell, Document, Inline, ListItem, TaskState};
+use crate::md::{Block, Document, Inline, ListItem, TaskState};
 use crate::width::{StyledLine, spans_width, wrap_spans};
 
 use super::Opts;
+use super::table;
 
 /// Bullet glyphs by nesting depth; wraps around for deeper lists.
 const BULLETS: [char; 3] = ['•', '◦', '▪'];
@@ -70,14 +71,18 @@ fn render_block(block: &Block, ctx: &Ctx, out: &mut Vec<StyledLine>) {
             start,
             loose,
         } => render_list(items, *ordered, *start, *loose, ctx, out),
-        Block::Table { header, rows, .. } => render_table_fallback(header, rows, ctx, out),
+        Block::Table {
+            header,
+            align,
+            rows,
+        } => table::render_table(header, align, rows, ctx.opts, ctx.indent, out),
     }
 }
 
 fn render_heading(level: u8, inline: &[Inline], ctx: &Ctx, out: &mut Vec<StyledLine>) {
     let base = heading_style(level);
     let mut lines: Vec<StyledLine> = Vec::new();
-    for seg in render_inline(inline, ctx, base) {
+    for seg in render_inline(inline, ctx.opts, base) {
         lines.extend(wrap_spans(&seg, ctx.avail()));
     }
     if level <= 2 {
@@ -96,7 +101,7 @@ fn render_heading(level: u8, inline: &[Inline], ctx: &Ctx, out: &mut Vec<StyledL
 
 fn render_paragraph(inline: &[Inline], ctx: &Ctx, out: &mut Vec<StyledLine>) {
     let mut lines: Vec<StyledLine> = Vec::new();
-    for seg in render_inline(inline, ctx, Style::PLAIN) {
+    for seg in render_inline(inline, ctx.opts, Style::PLAIN) {
         lines.extend(wrap_spans(&seg, ctx.avail()));
     }
     push_lines(lines, ctx.indent, out);
@@ -242,61 +247,15 @@ fn list_marker_text(
     }
 }
 
-/// Placeholder until M3 implements the table layout: keep every cell's
-/// text visible rather than dropping the block.
-fn render_table_fallback(
-    header: &[Cell],
-    rows: &[Vec<Cell>],
-    ctx: &Ctx,
-    out: &mut Vec<StyledLine>,
-) {
-    let mut lines: Vec<StyledLine> = vec![vec![Span::plain(row_text(header))]];
-    for row in rows {
-        lines.push(vec![Span::plain(row_text(row))]);
-    }
-    push_lines(lines, ctx.indent, out);
-}
-
-fn row_text(cells: &[Cell]) -> String {
-    cells
-        .iter()
-        .map(|c| inline_text(&c.inline))
-        .collect::<Vec<_>>()
-        .join(" | ")
-}
-
-fn inline_text(inlines: &[Inline]) -> String {
-    let mut s = String::new();
-    collect_inline_text(inlines, &mut s);
-    s
-}
-
-fn collect_inline_text(inlines: &[Inline], out: &mut String) {
-    for inline in inlines {
-        match inline {
-            Inline::Text { text } => out.push_str(text),
-            Inline::SoftBreak | Inline::HardBreak => out.push(' '),
-            Inline::Strong { inline } | Inline::Emphasis { inline } | Inline::Strike { inline } => {
-                collect_inline_text(inline, out)
-            }
-            Inline::CodeSpan { text } => out.push_str(text),
-            Inline::Link { inline, .. } => collect_inline_text(inline, out),
-            Inline::Image { alt } => out.push_str(alt),
-            Inline::AutoLink { url } => out.push_str(url),
-        }
-        out.push(' ');
-    }
-}
-
 /// Render inline content into lines, split at hard breaks. Lines are
 /// *unwrapped*; the caller wraps to its available width.
-fn render_inline(inlines: &[Inline], ctx: &Ctx, base: Style) -> Vec<StyledLine> {
+pub(super) fn render_inline(inlines: &[Inline], opts: &Opts, base: Style) -> Vec<StyledLine> {
     let mut lines: Vec<StyledLine> = vec![Vec::new()];
-    push_inlines(&mut lines, inlines, ctx, base);
+    push_inlines(&mut lines, inlines, opts, base);
     lines
 }
 
-fn push_inlines(out: &mut Vec<StyledLine>, inlines: &[Inline], ctx: &Ctx, base: Style) {
+fn push_inlines(out: &mut Vec<StyledLine>, inlines: &[Inline], opts: &Opts, base: Style) {
     for inline in inlines {
         match inline {
             Inline::Text { text } => {
@@ -306,23 +265,23 @@ fn push_inlines(out: &mut Vec<StyledLine>, inlines: &[Inline], ctx: &Ctx, base: 
             }
             Inline::SoftBreak => current(out).push(Span::plain(" ")),
             Inline::HardBreak => out.push(Vec::new()),
-            Inline::Strong { inline } => push_inlines(out, inline, ctx, base.over(bold_style())),
+            Inline::Strong { inline } => push_inlines(out, inline, opts, base.over(bold_style())),
             Inline::Emphasis { inline } => {
-                push_inlines(out, inline, ctx, base.over(italic_style()))
+                push_inlines(out, inline, opts, base.over(italic_style()))
             }
             Inline::Strike { inline } => {
-                if ctx.opts.color {
-                    push_inlines(out, inline, ctx, base.over(strike_style()));
+                if opts.color {
+                    push_inlines(out, inline, opts, base.over(strike_style()));
                 } else {
                     // Plain mode cannot express a strike; reproduce the
                     // source markup so the signal is not lost.
                     current(out).push(Span::new("~~", base));
-                    push_inlines(out, inline, ctx, base);
+                    push_inlines(out, inline, opts, base);
                     current(out).push(Span::new("~~", base));
                 }
             }
             Inline::CodeSpan { text } => {
-                if ctx.opts.color {
+                if opts.color {
                     current(out).push(Span::new(text.clone(), base.over(code_style())));
                 } else {
                     // Plain mode keeps the backticks: the styling is gone,
@@ -331,8 +290,8 @@ fn push_inlines(out: &mut Vec<StyledLine>, inlines: &[Inline], ctx: &Ctx, base: 
                 }
             }
             Inline::Link { inline, url, .. } => {
-                push_inlines(out, inline, ctx, base.over(link_style()));
-                if ctx.opts.links == LinksMode::Raw {
+                push_inlines(out, inline, opts, base.over(link_style()));
+                if opts.links == LinksMode::Raw {
                     current(out).push(Span::new(format!(" ({url})"), base.over(dim_style())));
                 }
             }
@@ -351,7 +310,7 @@ fn current(out: &mut [StyledLine]) -> &mut StyledLine {
         .expect("inline output always has a current line")
 }
 
-fn push_lines(lines: Vec<StyledLine>, indent: usize, out: &mut Vec<StyledLine>) {
+pub(super) fn push_lines(lines: Vec<StyledLine>, indent: usize, out: &mut Vec<StyledLine>) {
     for line in lines {
         let mut l: StyledLine = Vec::with_capacity(line.len() + 1);
         if indent > 0 {

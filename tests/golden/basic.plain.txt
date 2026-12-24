@@ -4,8 +4,8 @@ Cat-md basic blocks
 Setext heading
 ──────────────
 
-A paragraph that is long enough to need wrapping at eighty columns, so the golden
-diff shows the wrap behavior clearly. It keeps going for a while.
+A paragraph that is long enough to need wrapping at eighty columns, so the
+golden diff shows the wrap behavior clearly. It keeps going for a while.
 
 Lists
 ─────

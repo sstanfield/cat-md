@@ -7,6 +7,7 @@
 //!   without `>`);
 //! - no indented (four-space) code blocks;
 //! - list siblings must match indent, marker kind and delimiter;
+//! - table bodies end at a blank line or another block start;
 //! - paragraph continuation lines are left-trimmed.
 //!
 //! Tabs are expanded to spaces before parsing so every later width
@@ -15,7 +16,8 @@
 use unicode_width::UnicodeWidthChar;
 
 use crate::md::inline::parse_inlines;
-use crate::md::{Block, Document, ListItem, TaskState};
+use crate::md::tables;
+use crate::md::{Block, Cell, Document, ListItem, TaskState};
 
 /// Parse Markdown text into blocks.
 pub fn parse(text: &str) -> Document {
@@ -79,6 +81,10 @@ impl<'a> Parser<'a> {
         blocks
     }
 
+    fn peek_next(&self) -> Option<&'a str> {
+        self.lines.get(self.idx + 1).copied()
+    }
+
     /// Parse one block at the cursor. Every path consumes at least one
     /// line, so `parse_blocks` cannot spin.
     fn parse_block(&mut self) -> Option<Block> {
@@ -96,9 +102,54 @@ impl<'a> Parser<'a> {
             self.parse_list()
         } else if is_html_block_start(line) {
             Some(self.parse_html_block())
+        } else if self
+            .peek_next()
+            .is_some_and(|next| tables::is_delimited_header(line, next))
+        {
+            self.parse_table()
         } else {
             self.parse_paragraph()
         }
+    }
+
+    /// A pipe table: the header row, the delimiter row, then body rows
+    /// until a blank line or another block start. Both header lines are
+    /// guaranteed present (the caller checked), so this always consumes
+    /// at least two lines.
+    fn parse_table(&mut self) -> Option<Block> {
+        let header_line = self.peek()?;
+        let delim_line = self.peek_next()?;
+        let align = tables::delimiter_aligns(delim_line)?;
+        let header = tables::split_row(header_line)
+            .into_iter()
+            .map(|t| Cell {
+                inline: parse_inlines(&t),
+            })
+            .collect::<Vec<_>>();
+        let ncols = header.len();
+        self.bump(); // header row
+        self.bump(); // delimiter row
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        while let Some(line) = self.peek() {
+            if line.trim().is_empty() || self.interrupts_paragraph(line) {
+                break;
+            }
+            let cells = tables::normalize_row(tables::split_row(line), ncols);
+            rows.push(
+                cells
+                    .into_iter()
+                    .map(|t| Cell {
+                        inline: parse_inlines(&t),
+                    })
+                    .collect(),
+            );
+            self.bump();
+        }
+        Some(Block::Table {
+            header,
+            align,
+            rows,
+        })
     }
 
     fn parse_atx_heading(&mut self) -> Option<Block> {
@@ -305,7 +356,7 @@ impl<'a> Parser<'a> {
                         inline: parse_inlines(&text),
                     });
                 }
-                if interrupts_paragraph(line) {
+                if self.interrupts_paragraph(line) {
                     break;
                 }
             }
@@ -320,16 +371,21 @@ impl<'a> Parser<'a> {
             inline: parse_inlines(&text),
         })
     }
-}
 
-/// A line that ends an open paragraph and starts a new block.
-fn interrupts_paragraph(line: &str) -> bool {
-    is_thematic_break(line)
-        || atx_parts(line).is_some()
-        || fence_parts(line).is_some()
-        || is_blockquote(line)
-        || list_marker(line).is_some()
-        || is_html_block_start(line)
+    /// A line that ends an open paragraph (or table body) and starts a
+    /// new block. A table header row followed by its delimiter joins
+    /// this set: tables may interrupt paragraphs and each other.
+    fn interrupts_paragraph(&self, line: &str) -> bool {
+        is_thematic_break(line)
+            || atx_parts(line).is_some()
+            || fence_parts(line).is_some()
+            || is_blockquote(line)
+            || list_marker(line).is_some()
+            || is_html_block_start(line)
+            || self
+                .peek_next()
+                .is_some_and(|next| tables::is_delimited_header(line, next))
+    }
 }
 
 /// `#`..`######` heading: level and content, or `None` when the line is

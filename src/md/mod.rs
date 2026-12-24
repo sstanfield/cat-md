@@ -5,6 +5,7 @@
 
 pub mod block;
 pub mod inline;
+pub mod tables;
 
 /// A whole parsed document.
 #[derive(Debug)]

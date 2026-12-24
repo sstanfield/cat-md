@@ -5,6 +5,7 @@
 //! in one place.
 
 pub mod blocks;
+pub mod table;
 
 use crate::ansi;
 use crate::args::{BorderStyle, LinksMode};
