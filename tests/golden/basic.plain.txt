@@ -25,7 +25,7 @@ Lists
 Quotes
 ──────
 
-▏ A quote with **style**. Still the quote.
+▏ A quote with style. Still the quote.
 
 ▏ Second paragraph in the quote.
 

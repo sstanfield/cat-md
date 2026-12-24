@@ -1,23 +1,622 @@
-//! Inline-span parser (DESIGN.md section 6).
+//! Inline-span parser (DESIGN.md section 6): a recursive-descent
+//! character scanner over the pragmatic subset.
 //!
-//! M1: the block parser needs inlines to exist, so this hands the raw
-//! text back as `Text` nodes with newlines as soft breaks. M2 replaces
-//! the body with the real character scanner; the AST and the renderer do
-//! not change.
+//! Simplifications, all degrading to literal text rather than dropping
+//! content: no reference links (`[a][ref]` renders literally), no nested
+//! brackets in link text, no bare URLs outside autolinks, and emphasis
+//! pairing uses a simplified delimiter rule (ambiguous nesting degrades
+//! to literals instead of mispairing).
 
 use crate::md::Inline;
 
+/// Characters a backslash escapes (ASCII punctuation, CommonMark).
+const ESCAPABLE: &str = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+
+/// The entity set v1 decodes; anything else stays literal.
+const ENTITIES: [(&str, char); 16] = [
+    ("amp", '&'),
+    ("lt", '<'),
+    ("gt", '>'),
+    ("quot", '"'),
+    ("apos", '\''),
+    ("nbsp", '\u{a0}'),
+    ("copy", '\u{a9}'),
+    ("reg", '\u{ae}'),
+    ("trade", '\u{2122}'),
+    ("hellip", '\u{2026}'),
+    ("mdash", '\u{2014}'),
+    ("ndash", '\u{2013}'),
+    ("lsquo", '\u{2018}'),
+    ("rsquo", '\u{2019}'),
+    ("ldquo", '\u{201c}'),
+    ("rdquo", '\u{201d}'),
+];
+
 pub fn parse_inlines(text: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for (i, part) in text.split('\n').enumerate() {
-        if i > 0 {
-            out.push(Inline::SoftBreak);
+    Scanner::new(text).scan()
+}
+
+struct Scanner {
+    chars: Vec<char>,
+    pos: usize,
+    out: Vec<Inline>,
+    /// Plain text accumulated since the last structural node.
+    buf: String,
+}
+
+impl Scanner {
+    fn new(text: &str) -> Self {
+        Scanner {
+            chars: text.chars().collect(),
+            pos: 0,
+            out: Vec::new(),
+            buf: String::new(),
         }
-        if !part.is_empty() {
-            out.push(Inline::Text {
-                text: part.to_string(),
+    }
+
+    fn scan(&mut self) -> Vec<Inline> {
+        while self.pos < self.chars.len() {
+            match self.chars[self.pos] {
+                '\\' => self.escape(),
+                '\n' => self.newline(),
+                '`' => self.code_span(),
+                '*' | '_' => self.emphasis(),
+                '~' => self.strike(),
+                '[' => self.link(false),
+                '!' if self.peek_at(self.pos + 1) == Some('[') => self.link(true),
+                '<' => self.autolink(),
+                '&' => self.entity(),
+                _ => self.push_char(self.chars[self.pos]),
+            }
+        }
+        self.flush();
+        std::mem::take(&mut self.out)
+    }
+
+    fn peek_at(&self, i: usize) -> Option<char> {
+        self.chars.get(i).copied()
+    }
+
+    /// The character before the cursor, if any.
+    fn prev(&self) -> Option<char> {
+        self.pos
+            .checked_sub(1)
+            .and_then(|i| self.chars.get(i).copied())
+    }
+
+    fn push_char(&mut self, c: char) {
+        self.buf.push(c);
+        self.pos += 1;
+    }
+
+    /// End the current text run as a `Text` node, if there is one.
+    fn flush(&mut self) {
+        if !self.buf.is_empty() {
+            self.out.push(Inline::Text {
+                text: std::mem::take(&mut self.buf),
             });
         }
     }
-    out
+
+    fn run_len_from(&self, i: usize) -> usize {
+        let c = self.chars[i];
+        let mut n = 0;
+        while self.peek_at(i + n) == Some(c) {
+            n += 1;
+        }
+        n
+    }
+
+    fn run_len(&self) -> usize {
+        self.run_len_from(self.pos)
+    }
+
+    /// `\` handling: punctuation escapes, `\`+newline is a hard break,
+    /// anything else is a literal backslash.
+    fn escape(&mut self) {
+        match self.peek_at(self.pos + 1) {
+            Some('\n') => {
+                self.flush();
+                self.out.push(Inline::HardBreak);
+                self.pos += 2;
+            }
+            Some(c) if ESCAPABLE.contains(c) => {
+                self.buf.push(c);
+                self.pos += 2;
+            }
+            _ => {
+                self.buf.push('\\');
+                self.pos += 1;
+            }
+        }
+    }
+
+    /// A newline: two or more trailing spaces make a hard break,
+    /// otherwise a soft break (the paragraph rewraps it as a space).
+    fn newline(&mut self) {
+        let mut i = self.pos;
+        let mut spaces = 0;
+        while i > 0 && self.chars[i - 1] == ' ' {
+            i -= 1;
+            spaces += 1;
+        }
+        if spaces >= 2 {
+            // The trailing spaces are plain buffer content; drop them.
+            for _ in 0..spaces.min(self.buf.chars().count()) {
+                self.buf.pop();
+            }
+            self.flush();
+            self.out.push(Inline::HardBreak);
+        } else {
+            self.flush();
+            self.out.push(Inline::SoftBreak);
+        }
+        self.pos += 1;
+    }
+
+    /// Backtick code span: the opening run matches the first following
+    /// run of equal length. One space is stripped from each end when
+    /// both ends have one (GFM).
+    fn code_span(&mut self) {
+        let n = self.run_len();
+        let mut i = self.pos + n;
+        while i < self.chars.len() {
+            if self.chars[i] == '`' {
+                let m = self.run_len_from(i);
+                if m == n {
+                    let content: String = self.chars[self.pos + n..i].iter().collect();
+                    self.flush();
+                    self.out.push(Inline::CodeSpan {
+                        text: strip_one_space_pair(&content),
+                    });
+                    self.pos = i + m;
+                    return;
+                }
+                i += m; // a run of another length is literal content
+            } else {
+                i += 1;
+            }
+        }
+        // Unterminated: the backticks are text.
+        for _ in 0..n {
+            self.buf.push('`');
+        }
+        self.pos += n;
+    }
+
+    /// `*`/`_` emphasis with a simplified delimiter rule: an opening run
+    /// pairs with the first following run that can close it (long enough,
+    /// validly flanked). Runs that cannot close are skipped as content,
+    /// which is what makes `**a *b* c**` come out right. `_` only
+    /// emphasizes at word boundaries; `*` does not.
+    fn emphasis(&mut self) {
+        let c = self.chars[self.pos];
+        let n = self.run_len();
+        let open_ok = match (self.prev(), self.peek_at(self.pos + n)) {
+            // An opener followed by whitespace is not emphasis.
+            (_, Some(next)) if next.is_whitespace() => false,
+            // Intra-word underscores are literal (foo_bar_baz).
+            (Some(p), _) if c == '_' && p.is_alphanumeric() => false,
+            _ => true,
+        };
+        let closer = open_ok
+            .then(|| self.find_closer(c, n, self.pos + n))
+            .flatten();
+        let Some(close_pos) = closer else {
+            for _ in 0..n {
+                self.buf.push(c);
+            }
+            self.pos += n;
+            return;
+        };
+
+        let content: String = self.chars[self.pos + n..close_pos].iter().collect();
+        if content.trim().is_empty() {
+            // `****` and friends: literal.
+            for _ in 0..n {
+                self.buf.push(c);
+            }
+            self.pos += n;
+            return;
+        }
+
+        let m = self.run_len_from(close_pos);
+        self.flush();
+        let inner = parse_inlines(&content);
+        let node = if n == 3 && m >= 3 {
+            Inline::Strong {
+                inline: vec![Inline::Emphasis { inline: inner }],
+            }
+        } else if n >= 2 {
+            Inline::Strong { inline: inner }
+        } else {
+            Inline::Emphasis { inline: inner }
+        };
+        self.out.push(node);
+        self.pos = close_pos + m;
+    }
+
+    /// Find the start of the next run of `c` that can close an opening
+    /// run of length `n`. Code spans and escapes are skipped so their
+    /// characters never pair.
+    fn find_closer(&self, c: char, n: usize, from: usize) -> Option<usize> {
+        let mut i = from;
+        while i < self.chars.len() {
+            match self.chars[i] {
+                '\\' => i += 2,
+                '`' => {
+                    // Skip a whole code span; an unterminated one ends
+                    // the search (no closer can follow it).
+                    let m = self.run_len_from(i);
+                    let mut j = i + m;
+                    let mut closed = false;
+                    while j < self.chars.len() {
+                        if self.chars[j] == '`' {
+                            let k = self.run_len_from(j);
+                            if k == m {
+                                closed = true;
+                                j += k;
+                                break;
+                            }
+                            j += k;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    if !closed {
+                        return None;
+                    }
+                    i = j;
+                }
+                ch if ch == c => {
+                    let m = self.run_len_from(i);
+                    let len_ok = if n >= 2 { m >= 2 } else { m >= 1 };
+                    let prev_ok = !self
+                        .chars
+                        .get(i.checked_sub(1)?)
+                        .is_some_and(|p| p.is_whitespace());
+                    let next_ok = if c == '_' {
+                        // A closing `_` must end a word.
+                        match self.peek_at(i + m) {
+                            None => true,
+                            Some(nx) => !nx.is_alphanumeric(),
+                        }
+                    } else {
+                        true
+                    };
+                    if len_ok && prev_ok && next_ok {
+                        return Some(i);
+                    }
+                    i += m; // cannot close: literal content, keep scanning
+                }
+                _ => i += 1,
+            }
+        }
+        None
+    }
+
+    /// `~~strike~~`.
+    fn strike(&mut self) {
+        if self.run_len() != 2 {
+            self.push_char('~');
+            return;
+        }
+        let mut i = self.pos + 2;
+        while i < self.chars.len() {
+            if self.chars[i] == '\\' {
+                i += 2;
+                continue;
+            }
+            if self.chars[i] == '~' && self.run_len_from(i) == 2 {
+                let content: String = self.chars[self.pos + 2..i].iter().collect();
+                if !content.trim().is_empty() {
+                    self.flush();
+                    self.out.push(Inline::Strike {
+                        inline: parse_inlines(&content),
+                    });
+                    self.pos = i + 2;
+                    return;
+                }
+                break; // empty content: literal
+            }
+            i += 1;
+        }
+        self.buf.push_str("~~");
+        self.pos += 2;
+    }
+
+    /// `[text](url "title")` and `![alt](url)`. On any failure the
+    /// opening bracket is emitted literally and scanning continues
+    /// after it, so the content still renders.
+    fn link(&mut self, image: bool) {
+        let text_start = self.pos + if image { 2 } else { 1 };
+        let fail = |s: &mut Scanner| {
+            if image {
+                s.buf.push('!');
+                s.pos += 1;
+            } else {
+                s.buf.push('[');
+                s.pos += 1;
+            }
+        };
+
+        // Find the unescaped `]` that ends the text.
+        let mut i = text_start;
+        let rb = loop {
+            match self.peek_at(i) {
+                None => break None,
+                Some(']') => break Some(i),
+                Some('\\') => i += 2,
+                _ => i += 1,
+            }
+        };
+        let Some(rb) = rb else {
+            fail(self);
+            return;
+        };
+        if self.peek_at(rb + 1) != Some('(') {
+            fail(self);
+            return;
+        }
+
+        // URL: up to whitespace or the closing `)`, one paren level deep.
+        let mut j = rb + 2;
+        while matches!(self.peek_at(j), Some(' ') | Some('\t')) {
+            j += 1;
+        }
+        let url_start = j;
+        let mut depth = 0usize;
+        while let Some(c) = self.peek_at(j) {
+            match c {
+                '\\' => j += 2,
+                '(' => {
+                    depth += 1;
+                    j += 1;
+                }
+                ')' if depth == 0 => break,
+                ')' => {
+                    depth -= 1;
+                    j += 1;
+                }
+                ' ' | '\t' | '\n' => break,
+                _ => j += 1,
+            }
+        }
+        let url: String = self.chars[url_start..j].iter().collect();
+        if url.is_empty() {
+            fail(self);
+            return;
+        }
+
+        // Optional title in quotes, then the closing `)`.
+        while matches!(self.peek_at(j), Some(' ') | Some('\t')) {
+            j += 1;
+        }
+        let mut title = None;
+        if let Some(q) = self.peek_at(j).filter(|q| matches!(q, '"' | '\'')) {
+            let ts = j + 1;
+            let mut k = ts;
+            while let Some(c) = self.peek_at(k) {
+                if c == '\\' {
+                    k += 2;
+                    continue;
+                }
+                if c == q {
+                    break;
+                }
+                k += 1;
+            }
+            if self.peek_at(k) == Some(q) {
+                title = Some(self.chars[ts..k].iter().collect());
+                j = k + 1;
+                while matches!(self.peek_at(j), Some(' ') | Some('\t')) {
+                    j += 1;
+                }
+            }
+        }
+        if self.peek_at(j) != Some(')') {
+            fail(self);
+            return;
+        }
+
+        let text: String = self.chars[text_start..rb].iter().collect();
+        self.flush();
+        if image {
+            self.out.push(Inline::Image { alt: text });
+        } else {
+            self.out.push(Inline::Link {
+                inline: parse_inlines(&text),
+                url,
+                title,
+            });
+        }
+        self.pos = j + 1;
+    }
+
+    /// `<scheme:...>` autolink.
+    fn autolink(&mut self) {
+        let mut i = self.pos + 1;
+        if self.peek_at(i).is_some_and(|c| c.is_ascii_alphabetic()) {
+            i += 1;
+            while self
+                .peek_at(i)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+            {
+                i += 1;
+            }
+            if self.peek_at(i) == Some(':') {
+                i += 1;
+                // The URL includes the scheme: it starts after '<'.
+                let start = self.pos + 1;
+                while let Some(c) = self.peek_at(i) {
+                    if c == '>' {
+                        let url: String = self.chars[start..i].iter().collect();
+                        if !url.is_empty()
+                            && !url
+                                .chars()
+                                .any(|c| c.is_whitespace() || c == '<' || c == '>')
+                        {
+                            self.flush();
+                            self.out.push(Inline::AutoLink { url });
+                            self.pos = i + 1;
+                            return;
+                        }
+                        break;
+                    }
+                    if c == '<' || c.is_whitespace() {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        self.push_char('<');
+    }
+
+    /// Named and numeric character references.
+    fn entity(&mut self) {
+        let mut i = self.pos + 1;
+        if self.peek_at(i) == Some('#') {
+            i += 1;
+            let hex = matches!(self.peek_at(i), Some('x') | Some('X'));
+            if hex {
+                i += 1;
+            }
+            let start = i;
+            while self.peek_at(i).is_some_and(|c| c.is_ascii_hexdigit()) {
+                i += 1;
+            }
+            if i > start && self.peek_at(i) == Some(';') {
+                let digits: String = self.chars[start..i].iter().collect();
+                let radix = if hex { 16 } else { 10 };
+                if let Some(c) = char::from_u32(u32::from_str_radix(&digits, radix).unwrap_or(0)) {
+                    self.buf.push(c);
+                    self.pos = i + 1;
+                    return;
+                }
+            }
+            self.push_char('&');
+            return;
+        }
+        let start = i;
+        while self.peek_at(i).is_some_and(|c| c.is_ascii_alphabetic()) {
+            i += 1;
+        }
+        if i > start && self.peek_at(i) == Some(';') {
+            let name: String = self.chars[start..i].iter().collect();
+            if let Some(&(_, c)) = ENTITIES.iter().find(|(n, _)| *n == name) {
+                self.buf.push(c);
+                self.pos = i + 1;
+                return;
+            }
+        }
+        self.push_char('&');
+    }
+}
+
+/// GFM: strip one space from each end when both ends have one and the
+/// content is not all spaces.
+fn strip_one_space_pair(s: &str) -> String {
+    if s.len() >= 2 && s.starts_with(' ') && s.ends_with(' ') && !s.chars().all(|c| c == ' ') {
+        s[1..s.len() - 1].to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plain text of a parse result, with markup re-added, for assertions.
+    fn flat(inlines: &[Inline]) -> String {
+        let mut s = String::new();
+        for i in inlines {
+            match i {
+                Inline::Text { text } => s.push_str(text),
+                Inline::SoftBreak => s.push('\n'),
+                Inline::HardBreak => s.push('|'),
+                Inline::Strong { inline } => s.push_str(&format!("**{}**", flat(inline))),
+                Inline::Emphasis { inline } => s.push_str(&format!("*{}*", flat(inline))),
+                Inline::Strike { inline } => s.push_str(&format!("~~{}~~", flat(inline))),
+                Inline::CodeSpan { text } => s.push_str(&format!("`{text}`")),
+                Inline::Link { inline, url, .. } => {
+                    s.push_str(&format!("[{}],{}", flat(inline), url))
+                }
+                Inline::Image { alt } => s.push_str(&format!("img:{alt}")),
+                Inline::AutoLink { url } => s.push_str(&format!("<{url}>")),
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn emphasis_pairing() {
+        assert_eq!(flat(&parse_inlines("*a*")), "*a*");
+        assert_eq!(flat(&parse_inlines("**a**")), "**a**");
+        assert_eq!(flat(&parse_inlines("***a***")), "***a***");
+        assert_eq!(flat(&parse_inlines("_a_")), "*a*");
+        // Intra-word underscores stay literal.
+        assert_eq!(flat(&parse_inlines("foo_bar_baz")), "foo_bar_baz");
+        // Unclosed and whitespace-adjacent runs stay literal.
+        assert_eq!(flat(&parse_inlines("*a")), "*a");
+        assert_eq!(flat(&parse_inlines("* a*")), "* a*");
+        // Nested: strong containing emphasis.
+        assert_eq!(flat(&parse_inlines("**a *b* c**")), "**a *b* c**");
+    }
+
+    #[test]
+    fn code_spans() {
+        assert_eq!(flat(&parse_inlines("`a`")), "`a`");
+        assert_eq!(flat(&parse_inlines("``a ` b``")), "`a ` b`");
+        assert_eq!(flat(&parse_inlines("` a `")), "`a`"); // one space stripped
+        assert_eq!(flat(&parse_inlines("`a")), "`a"); // unterminated: literal
+        // Emphasis inside a code span is literal.
+        assert_eq!(flat(&parse_inlines("`*a*`")), "`*a*`");
+    }
+
+    #[test]
+    fn strike_and_escapes() {
+        assert_eq!(flat(&parse_inlines("~~a~~")), "~~a~~");
+        assert_eq!(flat(&parse_inlines("~~~a~~~")), "~~~a~~~");
+        assert_eq!(flat(&parse_inlines("\\*not em\\*")), "*not em*");
+        assert_eq!(flat(&parse_inlines("100\\% sure")), "100% sure");
+    }
+
+    #[test]
+    fn links_and_images() {
+        assert_eq!(flat(&parse_inlines("[a](https://x.y)")), "[a],https://x.y");
+        assert_eq!(flat(&parse_inlines("[*a*](u)")), "[*a*],u");
+        assert_eq!(flat(&parse_inlines("![alt](u)")), "img:alt");
+        // Malformed links degrade to literal brackets.
+        assert_eq!(flat(&parse_inlines("[a]")), "[a]");
+        assert_eq!(flat(&parse_inlines("[a](")), "[a](");
+        assert_eq!(flat(&parse_inlines("[a]( )")), "[a]( )");
+        // Titles are captured.
+        match parse_inlines("[a](u \"t\")").into_iter().next() {
+            Some(Inline::Link { title, .. }) => assert_eq!(title.as_deref(), Some("t")),
+            other => panic!("expected link, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn autolinks_and_entities() {
+        assert_eq!(
+            flat(&parse_inlines("<https://x.y/z?w=1>")),
+            "<https://x.y/z?w=1>"
+        );
+        assert_eq!(flat(&parse_inlines("<not a link>")), "<not a link>");
+        assert_eq!(flat(&parse_inlines("a &amp; b")), "a & b");
+        assert_eq!(flat(&parse_inlines("&#65;&#x42;")), "AB");
+        assert_eq!(flat(&parse_inlines("&unknown;")), "&unknown;");
+    }
+
+    #[test]
+    fn breaks() {
+        assert!(matches!(parse_inlines("a  \nb")[1], Inline::HardBreak));
+        assert!(matches!(parse_inlines("a\\\nb")[1], Inline::HardBreak));
+        assert!(matches!(parse_inlines("a\nb")[1], Inline::SoftBreak));
+        // Trailing spaces of a hard break are dropped, not rendered.
+        assert_eq!(flat(&parse_inlines("a  \nb")), "a|b");
+    }
 }

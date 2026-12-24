@@ -1,0 +1,24 @@
+[1;33mInline styles[0m
+[1;33m─────────────[0m
+
+[1mBold text[0m, [3mitalic text[0m, [1;3mboth at once[0m, and [9mstruck out[0m.
+
+Inline [36mcode[0m stays verbatim, even [36m*stars*[0m inside it.
+
+A [4;35mlink[0m and an autolink [4;35mhttps://example.org[0m.
+
+the alt text
+
+Escaped *not emphasis*, an entity & plus — a dash, and 100% percent.
+
+Hard break:
+next line follows immediately.
+
+Backslash break:
+next line follows immediately.
+
+[1mBold across[0m [1ma soft break[0m stays one bold run.
+
+Intra_word_underscores stay literal, but [3mreal emphasis[0m works.
+
+[4;35mLink with [0m[3;4;35memphasis[0m[4;35m inside[0m

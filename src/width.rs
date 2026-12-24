@@ -91,7 +91,21 @@ pub fn wrap_spans(spans: &[Span], width: usize) -> Vec<StyledLine> {
     if !cur.is_empty() || lines.is_empty() {
         lines.push(cur);
     }
-    lines
+    // Tokenizing splits styled runs into words; merge adjacent spans of
+    // equal style so emitted output (and golden diffs) stay compact.
+    lines.into_iter().map(merge_line).collect()
+}
+
+/// Merge adjacent spans whose styles are equal.
+fn merge_line(line: StyledLine) -> StyledLine {
+    let mut out: StyledLine = Vec::with_capacity(line.len());
+    for span in line {
+        match out.last_mut() {
+            Some(last) if last.style == span.style => last.text.push_str(&span.text),
+            _ => out.push(span),
+        }
+    }
+    out
 }
 
 enum Token<'a> {
@@ -242,6 +256,21 @@ mod tests {
     #[test]
     fn wrap_of_empty_input_is_one_empty_line() {
         assert_eq!(wrap_spans(&[], 10), vec![StyledLine::new()]);
+    }
+
+    #[test]
+    fn wrap_merges_adjacent_same_style_spans() {
+        let spans = [Span::new(
+            "bold text",
+            Style {
+                bold: true,
+                ..Style::PLAIN
+            },
+        )];
+        let lines = wrap_spans(&spans, 20);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].len(), 1); // one run, not two words
+        assert_eq!(lines[0][0].text, "bold text");
     }
 
     #[test]

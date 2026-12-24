@@ -1,0 +1,24 @@
+Inline styles
+─────────────
+
+Bold text, italic text, both at once, and ~~struck out~~.
+
+Inline `code` stays verbatim, even `*stars*` inside it.
+
+A link and an autolink https://example.org.
+
+the alt text
+
+Escaped *not emphasis*, an entity & plus — a dash, and 100% percent.
+
+Hard break:
+next line follows immediately.
+
+Backslash break:
+next line follows immediately.
+
+Bold across a soft break stays one bold run.
+
+Intra_word_underscores stay literal, but real emphasis works.
+
+Link with emphasis inside
