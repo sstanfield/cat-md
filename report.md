@@ -26,7 +26,7 @@ Verification stats: (filled by verifier)
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | fixed (2026-12-24) |
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | fixed (2026-12-24) |
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | fixed (2026-12-24) |
-| 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | pending |
+| 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | fixed (2026-12-24) |
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | pending |
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | pending |
@@ -214,6 +214,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 9. `strike` mis-pairs closers in runs of 3+ tildes
+- **Status**: fixed — reproduced by code inspection and a structural
+  unit test (`~~a~~~` parsed as `Strike("a~")` before the fix; the
+  terminal output is byte-identical either way, which is why the test
+  asserts AST structure, not rendering). Fix: `strike`'s closer search
+  accepts runs of 2+ tildes and consumes only two, leaving the
+  remainder of a longer run to the main scan (GFM pairs the shortest
+  closer). `~~~a~~~` keeps its literal rendering. Test:
+  `strike_closes_at_the_shortest_run` (src/md/inline.rs).
 - **Severity (initial)**: Low
 - **Category**: Bugs
 - **Location**: `src/md/inline.rs:299-326` (`strike`)

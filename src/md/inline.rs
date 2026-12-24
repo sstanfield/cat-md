@@ -339,7 +339,12 @@ impl Scanner {
                 i += 2;
                 continue;
             }
-            if self.chars[i] == '~' && self.run_len_from(i) == 2 {
+            // A closer is any run of two or more tildes; only two are
+            // consumed, so the remainder of a longer run is left to the
+            // main scan (GFM pairs the shortest closer — review finding
+            // 9). Demanding exactly two would skip a run of 3 and pair
+            // with the run of 2 inside it, yielding strike("a~").
+            if self.chars[i] == '~' && self.run_len_from(i) >= 2 {
                 let content: String = self.chars[self.pos + 2..i].iter().collect();
                 if !content.trim().is_empty() {
                     self.flush();
@@ -649,6 +654,29 @@ mod tests {
         assert_eq!(flat(&parse_inlines("`a")), "`a"); // unterminated: literal
         // Emphasis inside a code span is literal.
         assert_eq!(flat(&parse_inlines("`*a*`")), "`*a*`");
+    }
+
+    #[test]
+    fn strike_closes_at_the_shortest_run() {
+        // GFM: `~~a~~~` is strike("a") + a literal "~". A closer search
+        // that demands exactly two tildes skips the run of 3, then pairs
+        // with the run of 2 starting one character later, yielding
+        // strike("a~") (review finding 9).
+        let inlines = parse_inlines("~~a~~~");
+        assert_eq!(
+            inlines.len(),
+            2,
+            "expected strike + literal tilde: {inlines:?}"
+        );
+        assert!(
+            matches!(&inlines[0], Inline::Strike { inline }
+                if matches!(inline.as_slice(), [Inline::Text { text }] if text == "a")),
+            "mispaired strike: {inlines:?}"
+        );
+        assert!(
+            matches!(&inlines[1], Inline::Text { text } if text == "~"),
+            "leftover tilde lost: {inlines:?}"
+        );
     }
 
     #[test]
