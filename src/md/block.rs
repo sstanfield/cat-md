@@ -294,9 +294,9 @@ impl<'a> Parser<'a> {
             }
         }
 
-        if items.is_empty() {
-            return None;
-        }
+        // `items` is never empty here: parse_list only runs when the
+        // first line matched a list marker, and parse_item always
+        // consumes that line and yields one item (review finding 14).
         Some(Block::List {
             items,
             ordered: first.ordered,

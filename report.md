@@ -31,7 +31,7 @@ Verification stats: (filled by verifier)
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | fixed (2026-12-24) |
 | 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | fixed (2026-12-24) |
-| 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | pending |
+| 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | fixed (2026-12-24) |
 | 15 | `&#0;` renders literally instead of U+FFFD (CommonMark deviation) | Informational | Bugs | pending |
 
 ## Findings
@@ -305,6 +305,15 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 14. Dead `items.is_empty()` branch in `parse_list`
+- **Status**: fixed (dead code removed) — verified dead by inspection,
+  not by test: `parse_list` has a single caller, entered only when the
+  current line matched a list marker; the loop's first iteration always
+  takes that marker (`same_kind` against itself), and `parse_item`'s
+  only failure path is a `None` peek that cannot happen there, so it
+  always yields one item. The branch could never fire, so no behavioural
+  test exists for it; removal is behaviour-neutral (and even a hypothetical
+  empty `items` would render to nothing). The invariant is now stated in
+  a comment beside the return.
 - **Severity (initial)**: Informational
 - **Category**: Optimization
 - **Location**: `src/md/block.rs:264`
