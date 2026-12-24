@@ -12,12 +12,22 @@
 //!
 //! Tabs are expanded to spaces before parsing so every later width
 //! calculation sees plain columns.
+//!
+//! Nesting is capped (see `MAX_NESTING`): beyond the cap, quote and list
+//! item content degrades to literal paragraph text instead of recursing,
+//! so hostile deeply-nested input cannot overflow the stack.
 
 use unicode_width::UnicodeWidthChar;
 
 use crate::md::inline::parse_inlines;
 use crate::md::tables;
 use crate::md::{Block, Cell, Document, ListItem, TaskState};
+
+/// Maximum container nesting depth. Each quote or list level adds a
+/// parser (and later renderer) frame; the cap keeps recursion far below
+/// any thread stack while staying far above real documents. Beyond it,
+/// content degrades to literal text — never lost, never a crash.
+const MAX_NESTING: usize = 128;
 
 /// Parse Markdown text into blocks.
 pub fn parse(text: &str) -> Document {
@@ -26,6 +36,7 @@ pub fn parse(text: &str) -> Document {
     let mut parser = Parser {
         lines: &refs,
         idx: 0,
+        depth: 0,
     };
     Document {
         blocks: parser.parse_blocks(),
@@ -35,6 +46,9 @@ pub fn parse(text: &str) -> Document {
 struct Parser<'a> {
     lines: &'a [&'a str],
     idx: usize,
+    /// Container nesting depth; `parse_quote` and `parse_item` refuse to
+    /// recurse past `MAX_NESTING`.
+    depth: usize,
 }
 
 /// What kind of list marker starts a line, and where item content begins.
@@ -195,9 +209,17 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         let refs: Vec<&str> = inner_lines.iter().map(String::as_str).collect();
+        if self.depth >= MAX_NESTING {
+            // Nesting cap: stop recursing. The content (prefixes already
+            // stripped) degrades to a literal paragraph.
+            return Block::Paragraph {
+                inline: parse_inlines(&inner_lines.join("\n")),
+            };
+        }
         let mut inner = Parser {
             lines: &refs,
             idx: 0,
+            depth: self.depth + 1,
         };
         Block::Quote {
             blocks: inner.parse_blocks(),
@@ -324,9 +346,24 @@ impl<'a> Parser<'a> {
         }
 
         let refs: Vec<&str> = item_lines.iter().map(String::as_str).collect();
+        if self.depth >= MAX_NESTING {
+            // Nesting cap: stop recursing. The item content degrades to a
+            // literal paragraph; task markers are not detected past the cap.
+            return Some((
+                ListItem {
+                    tasks: None,
+                    blocks: vec![Block::Paragraph {
+                        inline: parse_inlines(&item_lines.join("\n")),
+                    }],
+                    spaced: had_blank,
+                },
+                had_blank,
+            ));
+        }
         let mut inner = Parser {
             lines: &refs,
             idx: 0,
+            depth: self.depth + 1,
         };
         let blocks = inner.parse_blocks();
         Some((

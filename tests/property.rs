@@ -213,6 +213,19 @@ fn output_never_exceeds_width() {
 }
 
 #[test]
+fn deep_nesting_degrades_without_crashing() {
+    // 5000 levels of nesting: without a depth cap the parser recurses once
+    // per level and the stack overflows (the process aborts, exit 134).
+    // Deeply nested hostile input must degrade to literal text instead.
+    let quote = format!("{} x", ">".repeat(5000));
+    let list = format!("{}x", "- ".repeat(5000));
+    for input in [&quote, &list] {
+        let out = render::render(input, &opts(80));
+        assert!(out.contains('x'), "deep nesting lost content: {input:?}");
+    }
+}
+
+#[test]
 fn hostile_input_degrades_without_panicking() {
     // Each fragment is hostile in a different way; none may panic, and
     // the recoverable text must survive as literal content.

@@ -297,7 +297,10 @@ blocks; list siblings must match indent, marker kind and delimiter;
 ordered lists honor the first item's number and then count sequentially
 (GFM behavior); tabs expand to four-column stops at parse time; output
 fences are normalized to backticks; tables may interrupt paragraphs, and
-a table body ends at a blank line or another block start.
+a table body ends at a blank line or another block start. Container
+nesting is capped at 128 levels: beyond the cap, quote and list-item
+content degrades to literal paragraph text instead of recursing, so
+deeply nested hostile input cannot overflow the stack.
 
 ---
 
@@ -463,8 +466,8 @@ renderer side of this design is unchanged either way, because the AST in
   table cells and interleave across grid lines) are occurrence-counted
   instead. Also: no output line exceeds the configured width, and a
   battery of hostile fragments (unterminated fences, broken entities,
-  stray pipes, unclosed emphasis) degrades to literal text without
-  panicking.
+  stray pipes, unclosed emphasis, deeply nested containers) degrades to
+  literal text without panicking.
 - **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
   unicode-width; wide characters in columns narrower than themselves),
   delimiter-row detection, alignment parsing, water-filling shrink with
