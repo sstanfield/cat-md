@@ -23,7 +23,7 @@ Verification stats: (filled by verifier)
 | 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | fixed (2026-12-24) |
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | fixed (2026-12-24) |
-| 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | pending |
+| 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | fixed (2026-12-24) |
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | pending |
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | pending |
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | pending |
@@ -149,6 +149,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 6. Raw newlines survive inside code spans and image alt text
+- **Status**: fixed — reproduced (probe: ``para `a\nb` end`` emitted a
+  raw `\n` mid-line; unit test failed before the fix). Fix: `code_span`
+  converts source newlines to spaces (CommonMark), and image alt text
+  gets the same treatment; link text is unaffected (it goes through the
+  inline parser, where newlines are soft breaks). Test:
+  `newlines_in_code_spans_and_alt_become_spaces` (src/md/inline.rs)
+  plus an appended `tests/golden/inline.md` case (blessed, append-only
+  diff reviewed).
 - **Severity (initial)**: Medium
 - **Category**: Bugs
 - **Location**: `src/md/inline.rs:160` (`code_span`), `src/md/inline.rs:422-426` (image alt)

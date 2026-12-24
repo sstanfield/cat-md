@@ -190,7 +190,7 @@ pub enum Inline {
     Strong    { inline: Vec<Inline> },
     Emphasis  { inline: Vec<Inline> },
     Strike    { inline: Vec<Inline> },
-    CodeSpan  { text: String },                               // verbatim
+    CodeSpan  { text: String },                               // verbatim; source newlines become spaces
     Link      { inline: Vec<Inline>, url: String, title: Option<String> },
     Image     { alt: String },                                // rendered as alt text
     AutoLink  { url: String },                                // <https://…>
@@ -302,7 +302,9 @@ blocks; list siblings must match indent, marker kind and delimiter;
 ordered lists honor the first item's number and then count sequentially
 (GFM behavior); tabs expand to four-column stops at parse time; output
 fences are normalized to backticks; tables may interrupt paragraphs, and
-a table body ends at a blank line or another block start. Container
+a table body ends at a blank line or another block start. Newlines inside
+code spans and image alt text become spaces: paragraph lines are joined
+with `\n`, and a raw newline would split one logical output line. Container
 nesting is capped at 128 levels: beyond the cap, quote and list-item
 content degrades to literal paragraph text instead of recursing, so
 deeply nested hostile input cannot overflow the stack.

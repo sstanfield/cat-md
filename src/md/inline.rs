@@ -176,7 +176,13 @@ impl Scanner {
             if self.chars[i] == '`' {
                 let m = self.run_len_from(i);
                 if m == n {
-                    let content: String = self.chars[self.pos + n..i].iter().collect();
+                    // Source newlines become spaces (CommonMark): paragraph
+                    // text is joined with \n, and a raw newline here would
+                    // split one logical output line (review finding 6).
+                    let content: String = self.chars[self.pos + n..i]
+                        .iter()
+                        .map(|&c| if c == '\n' { ' ' } else { c })
+                        .collect();
                     self.flush();
                     self.out.push(Inline::CodeSpan {
                         text: strip_one_space_pair(&content),
@@ -458,7 +464,11 @@ impl Scanner {
         let text: String = self.chars[text_start..rb].iter().collect();
         self.flush();
         if image {
-            self.out.push(Inline::Image { alt: text });
+            // Same rule as code spans: a raw newline in alt text would
+            // split the rendered line.
+            self.out.push(Inline::Image {
+                alt: text.replace('\n', " "),
+            });
         } else {
             self.out.push(Inline::Link {
                 inline: parse_inlines(&text),
@@ -616,6 +626,19 @@ mod tests {
         assert_eq!(flat(&parse_inlines("* a*")), "* a*");
         // Nested: strong containing emphasis.
         assert_eq!(flat(&parse_inlines("**a *b* c**")), "**a *b* c**");
+    }
+
+    #[test]
+    fn newlines_in_code_spans_and_alt_become_spaces() {
+        // Paragraph text is joined with \n before inline parsing; a code
+        // span or image alt that keeps the raw newline would split one
+        // logical output line (review finding 6).
+        let inlines = parse_inlines("para `a\nb` end");
+        assert!(
+            matches!(&inlines[1], Inline::CodeSpan { text } if text == "a b"),
+            "code span kept its newline: {inlines:?}"
+        );
+        assert_eq!(flat(&parse_inlines("![a\nb](u)")), "img:a b");
     }
 
     #[test]

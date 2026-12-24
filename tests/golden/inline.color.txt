@@ -22,3 +22,6 @@ next line follows immediately.
 Intra_word_underscores stay literal, but [3mreal emphasis[0m works.
 
 [4;35mLink with [0m[3;4;35memphasis[0m[4;35m inside[0m
+
+A code span may break across source lines: [36mcode span content here[0m renders on one
+logical line, and an image alt alt too.

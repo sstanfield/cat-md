@@ -22,3 +22,7 @@ a soft break** stays one bold run.
 Intra_word_underscores stay literal, but _real emphasis_ works.
 
 [Link with *emphasis* inside](https://example.com/deep)
+
+A code span may break across source lines: `code span
+content here` renders on one logical line, and an image ![alt
+alt](x.png) too.

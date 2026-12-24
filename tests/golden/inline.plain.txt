@@ -22,3 +22,6 @@ Bold across a soft break stays one bold run.
 Intra_word_underscores stay literal, but real emphasis works.
 
 Link with emphasis inside
+
+A code span may break across source lines: `code span content here` renders on
+one logical line, and an image alt alt too.
