@@ -366,7 +366,10 @@ fn shrink(widths: &mut [usize], floors: &[usize], budget: usize) {
         let mut progress = false;
         for (i, w) in widths.iter_mut().enumerate() {
             let share = deficit.saturating_mul(excess[i]) / total_excess;
-            let cut = share.min(*w - floors[i]);
+            // Saturating: the caller's invariant is widths[i] >=
+            // floors[i], but an unenforced invariant should degrade,
+            // not panic on underflow (review finding 10).
+            let cut = share.min(w.saturating_sub(floors[i]));
             if cut > 0 {
                 *w -= cut;
                 progress = true;
@@ -410,6 +413,22 @@ mod tests {
         let floors = vec![3, 3];
         shrink(&mut widths, &floors, 1); // impossible: stays at floors
         assert_eq!(widths, [3, 3]);
+    }
+
+    #[test]
+    fn shrink_tolerates_a_column_below_its_floor() {
+        // The cut computation subtracts floors from widths, assuming
+        // widths[i] >= floors[i]. The invariant holds on every render
+        // path, but an unenforced invariant whose breach panics on
+        // underflow (debug) or wraps (release) is one refactor away —
+        // review finding 10. With saturating subtraction, a
+        // contract-breaking input degrades instead: the column below
+        // its floor gets no cut and shrink still terminates.
+        let mut widths = vec![5, 2];
+        let floors = vec![3, 3];
+        shrink(&mut widths, &floors, 6); // total 7, deficit 1
+        assert_eq!(widths, [4, 2]);
+        assert!(widths.iter().sum::<usize>() <= 7);
     }
 
     #[test]

@@ -27,7 +27,7 @@ Verification stats: (filled by verifier)
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | fixed (2026-12-24) |
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | fixed (2026-12-24) |
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | fixed (2026-12-24) |
-| 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | pending |
+| 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | fixed (2026-12-24) |
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | pending |
 | 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | pending |
@@ -235,6 +235,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 10. `shrink` subtraction relies on an unenforced invariant
+- **Status**: fixed — reproduced at unit level: a contract-breaking call
+  (`widths` [5, 2] against `floors` [3, 3]) panicked with
+  "attempt to subtract with overflow" at src/render/table.rs:369 before
+  the fix. Fix: `saturating_sub`, so a broken invariant degrades (the
+  below-floor column gets no cut) instead of panicking in debug or
+  wrapping in release. The invariant still holds on every render path;
+  this only removes the panic hazard. Test:
+  `shrink_tolerates_a_column_below_its_floor` (src/render/table.rs).
 - **Severity (initial)**: Informational
 - **Category**: Error handling
 - **Location**: `src/render/table.rs:369` (`*w - floors[i]`)
