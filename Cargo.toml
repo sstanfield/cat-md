@@ -1,0 +1,13 @@
+[package]
+name = "cat-md"
+version = "0.1.0"
+edition = "2024"
+# Six months behind stable, per AGENTS.md. Raise together with CI.
+rust-version = "1.97"
+description = "cat that renders Markdown for the terminal, with readable tables"
+publish = false
+
+[dependencies]
+# The one approved dependency: display width for table alignment.
+# Zero transitive crates. See DESIGN.md section 9.
+unicode-width = "0.2"

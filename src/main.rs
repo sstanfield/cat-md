@@ -1,0 +1,98 @@
+//! cat-md entry point: CLI, file and stdin IO, orchestration. All stdout
+//! writing happens here; library code only fills buffers (AGENTS.md).
+
+use std::io::{Read, Write};
+use std::process::exit;
+
+use cat_md::args::{self, CliError};
+use cat_md::{render, term};
+
+fn main() {
+    // args_os + lossy: a non-UTF-8 argument must not panic the process.
+    let argv: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+    let args = match args::parse(argv) {
+        Ok(a) => a,
+        Err(CliError::Help) => {
+            print!("{}", args::help_text());
+            exit(0);
+        }
+        Err(CliError::Version) => {
+            println!("cat-md {}", args::VERSION);
+            exit(0);
+        }
+        Err(CliError::Usage(msg)) => {
+            eprintln!("cat-md: {msg}");
+            eprintln!("Try 'cat-md --help' for more information.");
+            exit(2);
+        }
+    };
+
+    let opts = render::Opts {
+        width: term::effective_width(args.width) as usize,
+        color: term::color_enabled(args.color),
+        border: args.border,
+        links: args.links,
+    };
+
+    // No files means stdin, exactly like `cat`.
+    let files: Vec<String> = if args.files.is_empty() {
+        vec!["-".to_string()]
+    } else {
+        args.files.clone()
+    };
+
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let mut failed = false;
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 {
+            // Blank line between files, matching `cat` semantics.
+            if let Err(e) = writeln!(out) {
+                write_error(&e);
+                exit(1);
+            }
+        }
+        let text = match read_input(file) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cat-md: {file}: {e}");
+                failed = true;
+                continue;
+            }
+        };
+        let rendered = render::render(&text, &opts);
+        if let Err(e) = out.write_all(rendered.as_bytes()) {
+            write_error(&e);
+            exit(1);
+        }
+    }
+    if let Err(e) = out.flush() {
+        write_error(&e);
+        exit(1);
+    }
+    if failed {
+        exit(1);
+    }
+}
+
+/// Read one input: `-` or the file's contents. Invalid UTF-8 is replaced,
+/// never fatal: we render, we do not transcode.
+fn read_input(file: &str) -> std::io::Result<String> {
+    if file == "-" {
+        let mut buf = Vec::new();
+        std::io::stdin().read_to_end(&mut buf)?;
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    } else {
+        let bytes = std::fs::read(file)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+fn write_error(e: &std::io::Error) {
+    // stdout itself failed; stderr is the only channel left.
+    eprintln!("cat-md: stdout: {e}");
+}
