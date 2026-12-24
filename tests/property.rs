@@ -1,0 +1,242 @@
+//! Property-style tests for the two contracts AGENTS.md protects:
+//! **no content is lost** and **nothing exceeds the configured width**.
+//!
+//! The token check strips markup the renderer deliberately transforms or
+//! drops (entities, image URLs, task-marker brackets) before extracting
+//! alphanumeric tokens; everything else must survive into the plain
+//! rendering. Lines are compared with whitespace filtered out, so
+//! hard-splits and cell padding rejoin and a dropped word cannot hide.
+
+use cat_md::args::{BorderStyle, LinksMode};
+use cat_md::render::{self, Opts};
+use cat_md::width::str_width;
+
+/// A rich document exercising every supported construct, with words kept
+/// short enough that widths 40..=200 never hard-split a token.
+const DOC: &str = "\
+# Property document
+
+Setext heading
+==============
+
+A paragraph with **strong**, *emphasis*, ~~strike~~, `code`, and a
+[link](https://example.com/docs), an ![image alt](https://x.example/p.png),
+and an autolink <https://auto.example/a>. Entities like &amp; and
+&#65; decode; AT&T stays literal. Hard break follows:  
+after the break.
+
+> A quote with a nested list:
+> - one
+> - two
+
+- first item
+- [x] done task
+- [ ] open task
+  - nested under open
+
+1. ordered one
+2. ordered two
+
+```rust
+fn main() {
+    println!(\"hi\");
+}
+```
+
+<div>raw html block</div>
+
+---
+
+| Name | 説明 | Cost |
+|:-----|:----:|-----:|
+| 田中 太郎 | 日本語のテキスト 🦀 | 12 |
+| a \\| b | short cell | 3456 |
+| wrapped-column-word-that-is-long | x | 0 |
+
+Header only:
+
+| Key |
+|-----|
+";
+
+fn opts(width: usize) -> Opts {
+    Opts {
+        width,
+        color: false,
+        border: BorderStyle::Utf8,
+        links: LinksMode::Raw, // keep link URLs so their tokens must survive
+    }
+}
+
+/// Drop markup whose text the renderer transforms or removes, so the
+/// remaining tokens are exactly what must survive: entities (decode to
+/// punctuation), image URLs (images render alt text only) and task-marker
+/// brackets (render as glyphs).
+fn strip_dropped_markup(input: &str) -> String {
+    let input = input
+        .replace("[x] ", "")
+        .replace("[X] ", "")
+        .replace("[ ] ", "");
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '&' => {
+                // A named or numeric entity vanishes on decode; a bare
+                // '&' is literal text and stays.
+                let mut body = String::new();
+                if chars.peek() == Some(&'#') {
+                    chars.next();
+                    body.push('#');
+                }
+                while chars.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
+                    if let Some(c) = chars.next() {
+                        body.push(c);
+                    }
+                }
+                if !body.is_empty() && chars.peek() == Some(&';') {
+                    chars.next(); // consume the semicolon: entity dropped
+                } else {
+                    out.push('&');
+                    out.push_str(&body);
+                }
+            }
+            '!' if chars.peek() == Some(&'[') => {
+                // Image: keep "![alt", drop the "(url)".
+                chars.next();
+                out.push_str("![");
+                let mut depth = 1;
+                for c in chars.by_ref() {
+                    out.push(c);
+                    match c {
+                        '[' => depth += 1,
+                        ']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if chars.peek() == Some(&'(') {
+                    let mut depth = 1;
+                    chars.next();
+                    for c in chars.by_ref() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Alphanumeric runs of at least two characters: the words that must
+/// survive rendering.
+fn alnum_tokens(s: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            if cur.len() >= 2 {
+                tokens.push(std::mem::take(&mut cur));
+            }
+            cur.clear();
+        }
+    }
+    if cur.len() >= 2 {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+#[test]
+fn no_content_is_lost() {
+    let stripped = strip_dropped_markup(DOC);
+    let tokens = alnum_tokens(&stripped);
+    assert!(
+        tokens.len() > 40,
+        "token extraction looks broken: only {} tokens",
+        tokens.len()
+    );
+    // Non-ASCII characters (CJK, emoji) can hard-split inside table
+    // cells, and grid lines interleave columns, so whole-string
+    // containment cannot see them. Count occurrences instead: wrapping
+    // and splitting rearrange content, they never remove it.
+    let wide: Vec<char> = stripped.chars().filter(|c| !c.is_ascii()).collect();
+    assert!(!wide.is_empty(), "DOC lost its non-ASCII content");
+    for width in [40, 80, 120, 200] {
+        let out = render::render(DOC, &opts(width));
+        let joined: String = out.chars().filter(|c| !c.is_whitespace()).collect();
+        for token in &tokens {
+            assert!(
+                joined.contains(token.as_str()),
+                "width {width}: lost token {token:?}"
+            );
+        }
+        for c in &wide {
+            let want = stripped.matches(*c).count();
+            let got = joined.matches(*c).count();
+            assert!(
+                got >= want,
+                "width {width}: lost {c:?} ({want} in input, {got} in output)"
+            );
+        }
+    }
+}
+
+#[test]
+fn output_never_exceeds_width() {
+    for width in [40, 60, 80, 120, 200] {
+        let out = render::render(DOC, &opts(width));
+        for line in out.lines() {
+            let w = str_width(line);
+            assert!(
+                w <= width,
+                "width {width}: line {line:?} is {w} columns wide"
+            );
+        }
+    }
+}
+
+#[test]
+fn hostile_input_degrades_without_panicking() {
+    // Each fragment is hostile in a different way; none may panic, and
+    // the recoverable text must survive as literal content.
+    let cases: &[(&str, &[&str])] = &[
+        ("###\n", &[]),  // empty heading: renders as nothing
+        ("****\n", &[]), // thematic break
+        ("\\| stray\n", &["stray"]),
+        ("- [x\n", &["[x"]),
+        ("```\nunterminated\n", &["unterminated"]),
+        ("| a | b |\n--- wrong\n", &["wrong"]), // not a delimiter row: paragraph
+        ("**unclosed *emphasis\n", &["emphasis"]),
+        ("&lt; &#; &;\n", &[]), // broken entities: literal text
+        (
+            "| one || two |\n|---|---|---|\n",
+            &["one", "two"], // empty middle cell
+        ),
+    ];
+    for (input, expected) in cases {
+        let out = render::render(input, &opts(80));
+        for token in *expected {
+            assert!(
+                out.contains(token),
+                "hostile {input:?}: lost {token:?}, got {out:?}"
+            );
+        }
+    }
+}

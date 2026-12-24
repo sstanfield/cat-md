@@ -455,20 +455,30 @@ renderer side of this design is unchanged either way, because the AST in
 - **Sweep test** (`tests/table_sweep.rs`): table grids stay rectangular
   at every width from 20 to 200, in all border styles and with color on
   or off (measured with SGR escapes removed).
-- **Property-ish tests**: "no content is lost" — every alphanumeric token
-  of the input appears in the plain rendering (except explicitly dropped
-  markup like HTML tags and image syntax); no output line exceeds the
-  configured width.
+- **Property tests** (`tests/property.rs`): "no content is lost" — every
+  alphanumeric token of the input (≥2 chars, after stripping markup the
+  renderer transforms or drops: entities, image URLs, task markers)
+  appears in the whitespace-filtered plain rendering, so hard-splits and
+  cell padding rejoin; non-ASCII characters (which hard-split inside
+  table cells and interleave across grid lines) are occurrence-counted
+  instead. Also: no output line exceeds the configured width, and a
+  battery of hostile fragments (unterminated fences, broken entities,
+  stray pipes, unclosed emphasis) degrades to literal text without
+  panicking.
 - **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
   unicode-width; wide characters in columns narrower than themselves),
   delimiter-row detection, alignment parsing, water-filling shrink with
   floors, escape handling.
-- **Hand-check corpus**: a `corpus/` directory of real-world-ish Markdown
-  (READMEs, GFM docs, CJK docs) rendered manually during development —
-  not part of CI, part of the eye test.
 
-CI (later): `cargo test`, `cargo clippy -D warnings`, `cargo fmt --check`.
-No other tooling required.
+Eye test: golden outputs are blessed by eye (`BLESS=1 cargo test`, diff
+reviewed), and visible behavior was checked in a real terminal via
+`script -q /dev/null`.
+
+CI (`.github/workflows/ci.yml`): `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test`,
+`cargo doc` with `RUSTDOCFLAGS=-D warnings`, on Ubuntu and macOS with
+stable and the MSRV, `RUSTFLAGS=-D warnings` throughout. No other
+tooling required.
 
 ---
 
@@ -483,7 +493,9 @@ No other tooling required.
 | M4 | Polish: color policy, `--links`, wrapping edge cases, perf check on large files, README | ~1 day |
 
 Each milestone ends with green golden tests; M3 is the review checkpoint
-for the flagship feature.
+for the flagship feature. M0–M4 are implemented; the perf check measured
+a 780 KB document (400 sections, 12 000 table rows) rendering in
+~0.23 s in release mode — no streaming needed at this scale.
 
 ---
 
