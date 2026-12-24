@@ -1,0 +1,45 @@
+[1;33mCat-[0m[1;33mmd[0m[1;33m [0m[1;33mbasic[0m[1;33m [0m[1;33mblocks[0m
+[1;33m━━━━━━━━━━━━━━━━━━━[0m
+
+[1;33mSetext[0m[1;33m [0m[1;33mheading[0m
+[1;33m──────────────[0m
+
+A paragraph that is long enough to need wrapping at eighty columns, so the golden
+diff shows the wrap behavior clearly. It keeps going for a while.
+
+[1;33mLists[0m
+[1;33m─────[0m
+
+• first
+• second
+  ◦ nested
+• third
+
+1. one
+2. two
+3. ten
+
+☐ open task
+☑ done task
+
+[1;33mQuotes[0m
+[1;33m──────[0m
+
+[2m▏ [0m[2mA[0m[2m [0m[2mquote[0m[2m [0m[2mwith[0m[2m [0m[2m**style**.[0m[2m [0m[2mStill[0m[2m [0m[2mthe[0m[2m [0m[2mquote.[0m
+
+[2m▏ [0m[2mSecond[0m[2m [0m[2mparagraph[0m[2m [0m[2min[0m[2m [0m[2mthe[0m[2m [0m[2mquote.[0m
+
+[1;33mCode[0m
+[1;33m────[0m
+
+[2m```rust[0m
+fn main() {
+    println!("hi");
+}
+[2m```[0m
+
+[2m────────────────────────────────────────[0m
+
+[2m<div>raw html block</div>[0m
+
+[2;3mDeepest[0m[2;3m [0m[2;3mheading[0m

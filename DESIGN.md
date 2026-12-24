@@ -132,22 +132,25 @@ Modules:
 
 ```
 src/
+  lib.rs         crate root (lib + bin split so tests exercise the library)
   main.rs        entry point: arg parse, file/stdin IO, orchestration
   args.rs        hand-rolled CLI parser (no clap)
   term.rs        TTY detection, terminal width, color policy (no deps)
-  ansi.rs        style type + escape-code emit/strip, width of styled text
+  sys.rs         the only module with `unsafe`: winsize ioctl (SAFETY notes)
+  ansi.rs        Style/Span primitives + SGR emit
   width.rs       display-width measurement and greedy line wrapping
   md/
-    mod.rs       parse(text) -> Document
+    mod.rs       the AST (Document/Block/Inline) + parse() entry
     block.rs     block-level parser (line scanner)
     inline.rs    inline-span parser (character scanner)
-    tables.rs    GFM pipe-table detection, delimiter/alignment parsing
+    tables.rs    GFM pipe-table detection, delimiter/alignment parsing (M3)
   render/
-    mod.rs       render(Document, RenderOpts) -> String
+    mod.rs       render(input, &Opts) -> String: flatten + color policy
     blocks.rs    per-block renderers
-    table.rs     table layout algorithm (the important one)
+    table.rs     table layout algorithm (the important one, M3)
 tests/
-  golden/        *.md input + *.expected output pairs (plain + color)
+  golden.rs      golden harness; BLESS=1 regenerates expectations
+  golden/        *.md input + *.plain.txt / *.color.txt expectations
 ```
 
 Everything is synchronous and single-threaded; documents are read fully into
@@ -172,7 +175,8 @@ pub enum Block {
                 rows: Vec<Vec<Cell>> },
 }
 
-pub struct ListItem { pub tasks: Option<TaskState>, pub blocks: Vec<Block> }
+pub struct ListItem { pub tasks: Option<TaskState>, pub blocks: Vec<Block>,
+                      pub spaced: bool }  // blank lines inside the item in source
 pub enum TaskState { Open, Done }
 
 pub struct Cell { pub inline: Vec<Inline> }
@@ -239,7 +243,7 @@ Per-block visual treatment (v1):
 | Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |
 | Link text | underline + color; URL appended per `--links` |
 | Emphasis / strong | italic / bold |
-| Strike | `ESC[9m` (dim fallback in plain mode) |
+| Strike | `ESC[9m`; plain mode reproduces the `~~markup~~` |
 | Html block | raw text, dimmed |
 
 ---
@@ -286,6 +290,13 @@ humans write so it's readable", not "be spec-exact". The subset above is
 Risk accepted and mitigated by golden tests: any construct outside the
 subset must render as text, never panic or silently drop content
 (a "no content may be lost" test property is in the test plan).
+
+Implemented simplifications (all degrade to plain text, never to lost
+content): no lazy blockquote continuation; no indented four-space code
+blocks; list siblings must match indent, marker kind and delimiter;
+ordered lists honor the first item's number and then count sequentially
+(GFM behavior); tabs expand to four-column stops at parse time; output
+fences are normalized to backticks.
 
 ---
 

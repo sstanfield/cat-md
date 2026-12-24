@@ -3,6 +3,7 @@
 
 pub mod ansi;
 pub mod args;
+pub mod md;
 pub mod render;
 pub mod sys;
 pub mod term;
