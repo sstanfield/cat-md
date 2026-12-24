@@ -32,7 +32,7 @@ Verification stats: (filled by verifier)
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | fixed (2026-12-24) |
 | 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | fixed (2026-12-24) |
 | 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | fixed (2026-12-24) |
-| 15 | `&#0;` renders literally instead of U+FFFD (CommonMark deviation) | Informational | Bugs | pending |
+| 15 | `&#0;` renders literally instead of U+FFFD (CommonMark deviation) | Informational | Bugs | fixed (2026-12-24) |
 
 ## Findings
 
@@ -327,6 +327,16 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 15. `&#0;` renders literally instead of U+FFFD
+- **Status**: fixed — but the report's mechanism was **wrong**: reproduced
+  the test and found `char::from_u32(0)` is `Some('\0')`, not `None`, so
+  `&#0;` did not fall through to literal text — it emitted a raw NUL byte
+  into the output (worse than claimed; the CommonMark deviation was real).
+  Fix: `entity` maps a value of 0 — which also covers a number too large
+  for `u32`, folded into the same `unwrap_or(0)` sentinel — to U+FFFD;
+  surrogates stay literal as before. Tests:
+  `nul_entity_decodes_to_replacement_char` (src/md/inline.rs) failed
+  with `left: "\0"` before the fix; a release-binary probe now emits
+  `EF BF BD`.
 - **Severity (initial)**: Informational
 - **Category**: Bugs
 - **Location**: `src/md/inline.rs:489-497` (`entity`)

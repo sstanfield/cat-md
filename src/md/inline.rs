@@ -540,7 +540,18 @@ impl Scanner {
             if i > start && self.peek_at(i) == Some(';') {
                 let digits: String = self.chars[start..i].iter().collect();
                 let radix = if hex { 16 } else { 10 };
-                if let Some(c) = char::from_u32(u32::from_str_radix(&digits, radix).unwrap_or(0)) {
+                let value = u32::from_str_radix(&digits, radix).unwrap_or(0);
+                // char::from_u32(0) is Some('\0'), so `&#0;` — and a
+                // number too large for u32, folded into the same 0
+                // sentinel — would emit a raw NUL byte. CommonMark
+                // decodes both to U+FFFD; other invalid code points
+                // (surrogates) stay literal (review finding 15).
+                let decoded = if value == 0 {
+                    Some('\u{FFFD}')
+                } else {
+                    char::from_u32(value)
+                };
+                if let Some(c) = decoded {
                     self.buf.push(c);
                     self.pos = i + 1;
                     return;
@@ -717,6 +728,19 @@ mod tests {
             Some(Inline::Link { title, .. }) => assert_eq!(title.as_deref(), Some("t")),
             other => panic!("expected link, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nul_entity_decodes_to_replacement_char() {
+        // CommonMark: NUL decodes to U+FFFD. Before the fix,
+        // char::from_u32(0) — which is Some('\0'), not None — made
+        // `&#0;` emit a raw NUL byte (review finding 15; the report's
+        // "renders literally" mechanism was wrong, the deviation was
+        // real). A number too large for u32 folds into the same 0.
+        assert_eq!(flat(&parse_inlines("&#0;")), "\u{FFFD}");
+        assert_eq!(flat(&parse_inlines("&#99999999999;")), "\u{FFFD}");
+        // Surrogates are not NUL: they stay literal (unchanged).
+        assert_eq!(flat(&parse_inlines("&#xD800;")), "&#xD800;");
     }
 
     #[test]
