@@ -213,6 +213,25 @@ fn output_never_exceeds_width() {
 }
 
 #[test]
+fn thematic_breaks_respect_indent() {
+    // A thematic break inside a deeply nested item must fit the terminal:
+    // its length is half the *available* width, not half the full width
+    // (review finding 7). The rule is the item's second block so the
+    // blank line keeps it out of setext-heading range.
+    let input = format!("{}x\n\n{}---", "- ".repeat(14), " ".repeat(28));
+    for width in [40, 60, 80] {
+        let out = render::render(&input, &opts(width));
+        for line in out.lines() {
+            let w = str_width(line);
+            assert!(
+                w <= width,
+                "width {width}: line {line:?} is {w} columns wide"
+            );
+        }
+    }
+}
+
+#[test]
 fn deep_nesting_degrades_without_crashing() {
     // 5000 levels of nesting: without a depth cap the parser recurses once
     // per level and the stack overflows (the process aborts, exit 134).

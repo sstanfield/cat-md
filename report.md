@@ -24,7 +24,7 @@ Verification stats: (filled by verifier)
 | 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | fixed (2026-12-24) |
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | fixed (2026-12-24) |
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | fixed (2026-12-24) |
-| 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | pending |
+| 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | fixed (2026-12-24) |
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | pending |
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | pending |
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | pending |
@@ -174,6 +174,11 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 7. Thematic break ignores indent and can exceed the width
+- **Status**: fixed — reproduced (probe: 48 columns at width 40 with
+  indent 28; new test `thematic_breaks_respect_indent` failed at 48 > 40).
+  Fix: `render_thematic_break` derives the rule length from `ctx.avail()`
+  (width minus indent) instead of the full width. Top-level rules are
+  unchanged, so goldens did not move. Test: tests/property.rs.
 - **Severity (initial)**: Low
 - **Category**: Bugs
 - **Location**: `src/render/blocks.rs:132-145` (`render_thematic_break`)

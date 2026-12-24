@@ -135,7 +135,10 @@ fn render_thematic_break(ctx: &Ctx, out: &mut Vec<StyledLine>) {
     } else {
         '─'
     };
-    let w = ctx.opts.width.max(1);
+    // Half the *available* width, not half the terminal width: the rule
+    // sits at the current indent, and indent + width/2 would exceed the
+    // width inside deeply nested containers (review finding 7).
+    let w = ctx.avail();
     let n = (w / 2).clamp(1, w);
     push_lines(
         vec![vec![Span::new(ch.to_string().repeat(n), dim_style())]],

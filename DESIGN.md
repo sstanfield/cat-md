@@ -240,7 +240,7 @@ Per-block visual treatment (v1):
 | Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
 | Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter |
 | Code fence | content verbatim at original indent; dimmed fence info string; no highlighting |
-| Thematic break | `────` across a fixed fraction of width |
+| Thematic break | `────` across half the available width (indent-aware) |
 | Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |
 | Link text | underline + color; URL appended per `--links` |
 | Emphasis / strong | italic / bold |
