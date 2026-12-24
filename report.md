@@ -14,7 +14,11 @@ containers crash the process, and two scanner patterns are quadratic in
 input size. Several layout bugs break the width/alignment contract on
 valid input (quotes, nested lists, newlines inside code spans).
 
-Verification stats: (filled by verifier)
+Verification stats: all 15 findings were verified before fixing, against
+the release binary or with a pre-fix test: 14 reproduced (finding 15 with
+a corrected mechanism — it emitted a raw NUL byte, not literal text),
+1 refuted (finding 11: no 32-bit big-endian target exists or is supported).
+Status as of 2026-12-24: 14 fixed, 1 refuted, 0 pending.
 
 | # | Title | Severity | Category | Status |
 |---|-------|----------|----------|--------|
@@ -28,7 +32,7 @@ Verification stats: (filled by verifier)
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | fixed (2026-12-24) |
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | fixed (2026-12-24) |
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | fixed (2026-12-24) |
-| 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
+| 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | refuted (2026-12-24) |
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | fixed (2026-12-24) |
 | 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | fixed (2026-12-24) |
 | 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | fixed (2026-12-24) |
@@ -257,6 +261,18 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 11. `ioctl` request declared `u64` — wrong width on 32-bit non-LE
+- **Status**: refuted (no affected target; code left unchanged) — the
+  declaration mismatch is real by inspection (`src/sys.rs` declares the
+  request as `u64`, the C prototype is `unsigned long`), but the failure
+  mode cannot be reproduced on any platform we can test or support:
+  it needs a 32-bit big-endian Unix target, and no such target exists in
+  `rustup target list --installed` or in CI (Ubuntu and macOS, both
+  64-bit little-endian, where `unsigned long` is 8 bytes and the
+  declaration is exactly right). The report itself notes no realistic
+  target is affected, and failure degrades gracefully (`$COLUMNS`, then
+  80) even on the hypothetical platform. Per the fix protocol (no
+  unreproducible code changes), `sys.rs` and DESIGN.md section 8 keep
+  the current declaration.
 - **Severity (initial)**: Informational
 - **Category**: Memory & Safety
 - **Location**: `src/sys.rs:47-48`
