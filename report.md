@@ -29,7 +29,7 @@ Verification stats: (filled by verifier)
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | fixed (2026-12-24) |
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | fixed (2026-12-24) |
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
-| 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | pending |
+| 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | fixed (2026-12-24) |
 | 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | pending |
 | 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | pending |
 | 15 | `&#0;` renders literally instead of U+FFFD (CommonMark deviation) | Informational | Bugs | pending |
@@ -271,6 +271,12 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 12. Ordered-list number arithmetic `start + index as u32` can overflow
+- **Status**: fixed — not reachable from real input (a single list would
+  need over four billion items), so the reproduction is at unit level:
+  a new test calling `list_marker_text` with `start = u32::MAX` panicked
+  with an overflow at src/render/blocks.rs:281 before the fix. Fix:
+  `saturating_add`. Test:
+  `ordered_marker_saturates_instead_of_overflowing` (src/render/blocks.rs).
 - **Severity (initial)**: Informational
 - **Category**: Bugs
 - **Location**: `src/render/blocks.rs:244` (`list_marker_text`)

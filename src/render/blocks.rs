@@ -278,7 +278,10 @@ fn list_marker_text(
         };
     }
     if ordered {
-        format!("{}. ", start + index as u32)
+        // Saturating: the sum is unreachable from real input (a single
+        // list would need over four billion items), but the hazard costs
+        // nothing to remove (review finding 12).
+        format!("{}. ", start.saturating_add(index as u32))
     } else {
         format!("{} ", BULLETS[depth % BULLETS.len()])
     }
@@ -431,5 +434,26 @@ fn link_style() -> Style {
         fg: Some(Fg::Magenta),
         underline: true,
         ..Style::PLAIN
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_marker_saturates_instead_of_overflowing() {
+        // `start + index as u32` overflows for a start near u32::MAX —
+        // debug panic, release wrap. Unreachable from real input (a
+        // single list would need over four billion items), but
+        // saturating_add costs nothing and removes the hazard (review
+        // finding 12).
+        let item = ListItem {
+            tasks: None,
+            blocks: vec![],
+            spaced: false,
+        };
+        let marker = list_marker_text(&item, true, u32::MAX, 1, BorderStyle::Utf8, 0);
+        assert_eq!(marker, format!("{}. ", u32::MAX));
     }
 }
