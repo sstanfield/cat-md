@@ -30,7 +30,7 @@ Verification stats: (filled by verifier)
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | fixed (2026-12-24) |
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
 | 12 | Ordered-list number arithmetic `start + index as u32` can overflow | Informational | Bugs | fixed (2026-12-24) |
-| 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | pending |
+| 13 | CR-only line endings are not recognized as line breaks | Informational | Bugs | fixed (2026-12-24) |
 | 14 | Dead `items.is_empty()` branch in `parse_list` | Informational | Optimization | pending |
 | 15 | `&#0;` renders literally instead of U+FFFD (CommonMark deviation) | Informational | Bugs | pending |
 
@@ -288,6 +288,12 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 13. CR-only line endings are not recognized as line breaks
+- **Status**: fixed — reproduced (unit test: `parse("a\rb\r\nc")` gave
+  `Text("a\rb")` with one soft break instead of two; a release-binary
+  probe emitted the raw `\r`). Fix: `parse` normalizes CRLF and lone CR
+  to LF before splitting (only pays the copy when a `\r` is present).
+  Test: `cr_only_endings_split_lines` (src/md/block.rs); verified in
+  the release binary (`printf 'a\rb\r\rcc'`).
 - **Severity (initial)**: Informational
 - **Category**: Bugs
 - **Location**: `src/md/block.rs:23` (`parse`, via `str::lines`)

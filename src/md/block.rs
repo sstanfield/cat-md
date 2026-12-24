@@ -31,6 +31,17 @@ const MAX_NESTING: usize = 128;
 
 /// Parse Markdown text into blocks.
 pub fn parse(text: &str) -> Document {
+    // Classic-Mac line endings: `str::lines` splits on `\n` only, so a
+    // CR-only file would parse as one giant paragraph. Normalize CR and
+    // CRLF to LF first; the copy is only paid when a CR is present
+    // (review finding 13).
+    let normalized;
+    let text = if text.contains('\r') {
+        normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        &normalized
+    } else {
+        text
+    };
     let lines: Vec<String> = text.lines().map(expand_tabs).collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut parser = Parser {
@@ -784,6 +795,22 @@ mod tests {
         assert_eq!(task_prefix("[X] done"), Some((TaskState::Done, "done")));
         assert_eq!(task_prefix("[x]"), Some((TaskState::Done, "")));
         assert_eq!(task_prefix("plain"), None);
+    }
+
+    #[test]
+    fn cr_only_endings_split_lines() {
+        // `str::lines` splits on `\n` only: a classic-Mac file with
+        // CR-only endings would parse as one giant paragraph (review
+        // finding 13). CRLF and lone CR must both become line breaks.
+        let doc = parse("a\rb\r\nc");
+        let Block::Paragraph { inline } = &doc.blocks[0] else {
+            panic!("expected one paragraph, got {:?}", doc.blocks);
+        };
+        let softs = inline
+            .iter()
+            .filter(|i| matches!(i, Inline::SoftBreak))
+            .count();
+        assert_eq!(softs, 2, "expected two soft breaks: {inline:?}");
     }
 
     #[test]

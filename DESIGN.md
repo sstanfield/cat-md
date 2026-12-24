@@ -309,7 +309,9 @@ blocks; list siblings must match indent, marker kind and delimiter;
 ordered lists honor the first item's number and then count sequentially
 (GFM behavior); tabs expand to four-column stops at parse time; output
 fences are normalized to backticks; tables may interrupt paragraphs, and
-a table body ends at a blank line or another block start. Newlines inside
+a table body ends at a blank line or another block start. CR and CRLF
+line endings normalize to LF at parse time (a CR-only file would
+otherwise parse as one giant paragraph). Newlines inside
 code spans and image alt text become spaces: paragraph lines are joined
 with `\n`, and a raw newline would split one logical output line. Container
 nesting is capped at 128 levels: beyond the cap, quote and list-item
