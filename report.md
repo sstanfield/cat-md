@@ -19,7 +19,7 @@ Verification stats: (filled by verifier)
 | # | Title | Severity | Category | Status |
 |---|-------|----------|----------|--------|
 | 1 | Stack overflow crash on deeply nested quotes/lists | High | Bugs / resource exhaustion | fixed (2026-12-24) |
-| 2 | Quadratic scan in emphasis `find_closer` hangs on adversarial input | High | Bugs / resource exhaustion | pending |
+| 2 | Quadratic scan in emphasis `find_closer` hangs on adversarial input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | pending |
 | 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | pending |
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | pending |
@@ -57,6 +57,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 2. Quadratic scan in emphasis `find_closer` hangs on adversarial input
+- **Status**: fixed — reproduced (`*a `×50 000 = 6.0 s; new test timed
+  out at 5 s on 600 KB). Fix: `Scanner::no_closer` caches the smallest
+  start position whose full scan reached end of input without a closer;
+  later openers scan suffixes of that region, so the rescan is skipped
+  (sound because the main scanner never opens emphasis inside a consumed
+  code span). Scans ending at an unterminated code span are not cached.
+  Test: `unclosed_emphasis_runs_do_not_go_quadratic` (src/md/inline.rs).
+  After the fix the 150 KB probe renders in 0.16 s.
 - **Severity (initial)**: High
 - **Category**: Bugs / resource exhaustion
 - **Location**: `src/md/inline.rs:242` (`find_closer`), called from `emphasis` at :192

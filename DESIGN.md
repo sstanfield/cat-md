@@ -285,7 +285,11 @@ humans write so it's readable", not "be spec-exact". The subset above is
 - **Inline parser**: recursive-descent character scanner over a slice,
   with a delimiter-run stack for `*`/`_` (simplified: handle matched pairs
   with the common-rule that runs of different lengths pair up; ambiguous
-  nested cases degrade to literal text rather than misparse).
+  nested cases degrade to literal text rather than misparse). Failed
+  closer scans are cached per delimiter character: a scan that reached
+  end of input without a closer also fails for every suffix of that
+  region, so runs of unclosed delimiters cost linear instead of quadratic
+  time (hostile-input DoS, review finding 2).
 
 Risk accepted and mitigated by golden tests: any construct outside the
 subset must render as text, never panic or silently drop content

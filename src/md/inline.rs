@@ -42,6 +42,12 @@ struct Scanner {
     out: Vec<Inline>,
     /// Plain text accumulated since the last structural node.
     buf: String,
+    /// Smallest start position for which a full forward scan for a closer
+    /// of char `c` ran to the end of input without finding one. See
+    /// `find_closer`: later openers scan suffixes of that region and fail
+    /// too, so the rescan is skipped — runs of unclosed delimiters cost
+    /// linear time instead of quadratic.
+    no_closer: std::collections::HashMap<char, usize>,
 }
 
 impl Scanner {
@@ -51,6 +57,7 @@ impl Scanner {
             pos: 0,
             out: Vec::new(),
             buf: String::new(),
+            no_closer: std::collections::HashMap::new(),
         }
     }
 
@@ -239,7 +246,19 @@ impl Scanner {
     /// Find the start of the next run of `c` that can close an opening
     /// run of length `n`. Code spans and escapes are skipped so their
     /// characters never pair.
-    fn find_closer(&self, c: char, n: usize, from: usize) -> Option<usize> {
+    ///
+    /// Scans that ran to the end of input without a closer are cached:
+    /// every later opener (the main scanner only ever opens emphasis at a
+    /// position it reached on its own, never inside a code span it
+    /// consumed) scans a suffix of that region, where no closer can
+    /// appear either, so the rescan is skipped and runs of unclosed
+    /// delimiters cost linear time. Scans ending at an unterminated code
+    /// span are *not* cached: the suffix could still contain closers the
+    /// skipped scan never examined.
+    fn find_closer(&mut self, c: char, n: usize, from: usize) -> Option<usize> {
+        if self.no_closer.get(&c).is_some_and(|&f| from >= f) {
+            return None;
+        }
         let mut i = from;
         while i < self.chars.len() {
             match self.chars[i] {
@@ -292,6 +311,8 @@ impl Scanner {
                 _ => i += 1,
             }
         }
+        // Ran to the end: no closer exists in this region or any suffix.
+        self.no_closer.entry(c).or_insert(from);
         None
     }
 
@@ -548,6 +569,23 @@ mod tests {
             }
         }
         s
+    }
+
+    #[test]
+    fn unclosed_emphasis_runs_do_not_go_quadratic() {
+        // 200 000 runs of `*a ` with no valid closer anywhere: without a
+        // failure cache every opener rescans the whole remainder (the
+        // review measured ~100 s for this input). Run on a thread and
+        // fail fast on timeout instead of hanging the suite.
+        let input = "*a ".repeat(200_000);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(parse_inlines(&input).len()).unwrap();
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(_) => {}
+            Err(_) => panic!("quadratic: unclosed emphasis rescans blew the 5 s budget"),
+        }
     }
 
     #[test]
