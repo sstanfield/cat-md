@@ -22,7 +22,7 @@ Verification stats: (filled by verifier)
 | 2 | Quadratic scan in emphasis `find_closer` hangs on adversarial input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | fixed (2026-12-24) |
-| 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | pending |
+| 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | fixed (2026-12-24) |
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | pending |
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | pending |
 | 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | pending |
@@ -124,6 +124,15 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 5. Nested-list markers duplicate/compound when a list is an item's first block
+- **Status**: fixed — reproduced (`- - x` rendered `•   ◦ x`; 15 levels
+  rendered 244 columns at width 80; new golden case
+  `tests/golden/nested_lists.md` failed the harness width assertion).
+  Fix: `render_list`'s first-line handling now replaces exactly the
+  leading `ctx.indent + mw` columns of the first span (plain) with the
+  indent+marker span, keeping whatever follows in the same span — the
+  inner list's marker survives instead of the indents compounding.
+  Width-preserving, so continuation lines still align. Golden blessed
+  and reviewed by eye; existing goldens unchanged.
 - **Severity (initial)**: Medium
 - **Category**: Bugs
 - **Location**: `src/render/blocks.rs:200-220` (`render_list`, `is_indent` check at :208)

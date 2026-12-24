@@ -217,16 +217,26 @@ fn render_list(
         for (j, mut line) in item_lines.into_iter().enumerate() {
             if j == 0 {
                 // The marker takes the indent's place on the first line:
-                // the content's indent span is replaced by indent+marker,
-                // the same width, so nothing downstream shifts. Continuation
-                // lines already carry the full indent and pass through.
+                // the content's leading `ctx.indent + mw` columns of
+                // indent are replaced by indent+marker, the same width,
+                // so nothing downstream shifts. Continuation lines
+                // already carry the full indent and pass through. For
+                // plain content that span is all indent and disappears;
+                // when the item's first block is itself a list, its
+                // marker follows the indent inside the same span —
+                // replacing only the indent prefix keeps the inner
+                // marker instead of compounding it (review finding 5).
+                let pad = " ".repeat(ctx.indent + mw);
                 let mut l: StyledLine = Vec::with_capacity(line.len() + 1);
                 l.push(Span::plain(format!("{}{marker}", " ".repeat(ctx.indent))));
-                let is_indent = matches!(
+                let matched = matches!(
                     line.first(),
-                    Some(s) if s.style.is_plain() && s.text == " ".repeat(ctx.indent + mw)
+                    Some(s) if s.style.is_plain() && s.text.starts_with(&pad)
                 );
-                if is_indent {
+                if matched && let Some(s) = line.first_mut() {
+                    s.text = s.text[pad.len()..].to_string();
+                }
+                if matches!(line.first(), Some(s) if s.text.is_empty()) {
                     line.remove(0);
                 }
                 l.extend(line);

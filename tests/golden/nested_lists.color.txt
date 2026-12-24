@@ -1,0 +1,19 @@
+[1;33mNested lists[0m
+[1;33m━━━━━━━━━━━━[0m
+
+A list as an item's first block: the outer marker replaces the item's indent
+prefix instead of compounding with the inner indent.
+
+• ◦ x
+
+• ◦ ▪ y
+
+• 1. ordered inner
+
+• [2m▏ [0m[2mquote inner[0m
+
+• ◦ ▪ • ◦ ▪ • ◦ ▪ • ◦ ▪ • ◦ ▪ deep
+
+• task item
+  ☐ subtask
+  ☑ done subtask

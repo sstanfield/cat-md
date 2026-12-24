@@ -235,7 +235,7 @@ Per-block visual treatment (v1):
 | Heading h2 | bold, colored, `────` underline |
 | Heading h3–h6 | bold (h3 underlined), decreasing emphasis via dim |
 | Paragraph | normal text, soft-wrapped, blank line after |
-| Bullet list | `•`/`◦`/`▪` by depth; loose items get blank lines |
+| Bullet list | `•`/`◦`/`▪` by depth; loose items get blank lines; a nested list as an item's first block replaces the item's indent prefix with its marker instead of compounding |
 | Ordered list | original numbering preserved |
 | Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
 | Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter |
