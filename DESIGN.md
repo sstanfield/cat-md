@@ -289,7 +289,8 @@ humans write so it's readable", not "be spec-exact". The subset above is
   closer scans are cached per delimiter character: a scan that reached
   end of input without a closer also fails for every suffix of that
   region, so runs of unclosed delimiters cost linear instead of quadratic
-  time (hostile-input DoS, review finding 2).
+  time (hostile-input DoS, review finding 2). The link `]`-search caches
+  its end-of-input failures the same way (finding 3).
 
 Risk accepted and mitigated by golden tests: any construct outside the
 subset must render as text, never panic or silently drop content

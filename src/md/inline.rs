@@ -48,6 +48,10 @@ struct Scanner {
     /// too, so the rescan is skipped — runs of unclosed delimiters cost
     /// linear time instead of quadratic.
     no_closer: std::collections::HashMap<char, usize>,
+    /// Smallest text start for which the `]` search ran to the end of
+    /// input without finding one. Later searches cover suffixes of that
+    /// region and fail too (see `link`), so the rescan is skipped.
+    no_rb: Option<usize>,
 }
 
 impl Scanner {
@@ -58,6 +62,7 @@ impl Scanner {
             out: Vec::new(),
             buf: String::new(),
             no_closer: std::collections::HashMap::new(),
+            no_rb: None,
         }
     }
 
@@ -362,6 +367,15 @@ impl Scanner {
         };
 
         // Find the unescaped `]` that ends the text.
+        // A search that ran to the end without `]` also fails for every
+        // suffix of its region, so later brackets skip the rescan. Every
+        // search starts right after a `[` (never after a backslash), so
+        // no escape pair straddles a search start and the cached failure
+        // stays valid.
+        if self.no_rb.is_some_and(|f| text_start >= f) {
+            fail(self);
+            return;
+        }
         let mut i = text_start;
         let rb = loop {
             match self.peek_at(i) {
@@ -372,6 +386,7 @@ impl Scanner {
             }
         };
         let Some(rb) = rb else {
+            self.no_rb = Some(self.no_rb.map_or(text_start, |f| f.min(text_start)));
             fail(self);
             return;
         };
@@ -619,6 +634,22 @@ mod tests {
         assert_eq!(flat(&parse_inlines("~~~a~~~")), "~~~a~~~");
         assert_eq!(flat(&parse_inlines("\\*not em\\*")), "*not em*");
         assert_eq!(flat(&parse_inlines("100\\% sure")), "100% sure");
+    }
+
+    #[test]
+    fn unclosed_link_brackets_do_not_go_quadratic() {
+        // 200 000 `[` with no `]` anywhere: without a failure cache every
+        // bracket rescans the whole remainder (the review measured 3.5 s
+        // for 120 000). Run on a thread and fail fast on timeout.
+        let input = "[".repeat(200_000);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(parse_inlines(&input).len()).unwrap();
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(_) => {}
+            Err(_) => panic!("quadratic: unclosed bracket rescans blew the 5 s budget"),
+        }
     }
 
     #[test]

@@ -20,7 +20,7 @@ Verification stats: (filled by verifier)
 |---|-------|----------|----------|--------|
 | 1 | Stack overflow crash on deeply nested quotes/lists | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 2 | Quadratic scan in emphasis `find_closer` hangs on adversarial input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
-| 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | pending |
+| 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | pending |
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | pending |
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | pending |
@@ -80,6 +80,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 3. Quadratic scan in link `]`-search hangs on bracket-heavy input
+- **Status**: fixed — reproduced (`[`×60 000 = 0.87 s; new test timed
+  out at 5 s on 200 000). Fix: `Scanner::no_rb` caches the smallest
+  text start whose `]`-search reached end of input; later searches cover
+  suffixes of that region and fail too. Sound because every search starts
+  right after a `[` (never after a backslash), so no escape pair
+  straddles a search start. Test:
+  `unclosed_link_brackets_do_not_go_quadratic` (src/md/inline.rs);
+  the 60 KB probe now renders in 0.15 s.
 - **Severity (initial)**: High
 - **Category**: Bugs / resource exhaustion
 - **Location**: `src/md/inline.rs:331` (`link`), rb-search loop at :344-352
