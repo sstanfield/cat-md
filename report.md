@@ -25,7 +25,7 @@ Verification stats: (filled by verifier)
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | fixed (2026-12-24) |
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | fixed (2026-12-24) |
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | fixed (2026-12-24) |
-| 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | pending |
+| 8 | Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented) | Low | Architecture / docs | fixed (2026-12-24) |
 | 9 | `strike` mis-pairs closers in runs of 3+ tildes (GFM deviation) | Low | Bugs | pending |
 | 10 | `shrink` subtraction relies on an unenforced invariant | Informational | Error handling | pending |
 | 11 | `ioctl` request declared `u64` — wrong width on 32-bit non-Little-Endian | Informational | Memory & Safety | pending |
@@ -192,6 +192,14 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 8. Verbatim long lines in code fences/HTML blocks violate the width contract (undocumented)
+- **Status**: fixed (documentation only, as directed) — reproduced
+  (probe: a 100-column fence line at width 40; the behaviour is
+  deliberate, the gap was that nothing documented it). Fix: DESIGN.md
+  §5 now states the verbatim-content exception (and §10 qualifies the
+  width property), with matching comments in `render_code_fence` /
+  `render_html_block` and in tests/property.rs. Code lines are not cut:
+  wrapping or truncating them would corrupt or lose content. No test
+  needed — no behaviour change.
 - **Severity (initial)**: Low
 - **Category**: Architecture / docs
 - **Location**: `src/render/blocks.rs:110` (`render_code_fence`), `:126` (`render_html_block`)

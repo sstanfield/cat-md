@@ -1,5 +1,8 @@
 //! Property-style tests for the two contracts AGENTS.md protects:
 //! **no content is lost** and **nothing exceeds the configured width**.
+//! The width contract has one documented exception (DESIGN.md section 5):
+//! code fence and HTML block lines are verbatim and may exceed the width —
+//! wrapping or truncating them would corrupt or lose content.
 //!
 //! The token check strips markup the renderer deliberately transforms or
 //! drops (entities, image URLs, task-marker brackets) before extracting

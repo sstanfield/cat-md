@@ -111,6 +111,10 @@ fn render_code_fence(lang: Option<&str>, code: &str, ctx: &Ctx, out: &mut Vec<St
     let dim = dim_style();
     // The source fence character is normalized to backticks; the info
     // string survives as the language hint.
+    //
+    // Width exception (DESIGN.md section 5): fence lines are verbatim —
+    // wrapping or truncating code would corrupt or lose content — so a
+    // long line may exceed the configured width. Never cut them.
     let open = match lang {
         Some(l) => format!("```{l}"),
         None => "```".to_string(),
@@ -124,6 +128,9 @@ fn render_code_fence(lang: Option<&str>, code: &str, ctx: &Ctx, out: &mut Vec<St
 }
 
 fn render_html_block(text: &str, ctx: &Ctx, out: &mut Vec<StyledLine>) {
+    // Width exception (DESIGN.md section 5): raw HTML lines pass through
+    // verbatim and may exceed the configured width; cutting them would
+    // corrupt or lose content.
     let dim = dim_style();
     let lines: Vec<StyledLine> = text.lines().map(|l| vec![Span::new(l, dim)]).collect();
     push_lines(lines, ctx.indent, out);

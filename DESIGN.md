@@ -239,13 +239,20 @@ Per-block visual treatment (v1):
 | Ordered list | original numbering preserved |
 | Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
 | Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter |
-| Code fence | content verbatim at original indent; dimmed fence info string; no highlighting |
+| Code fence | content verbatim at original indent; dimmed fence info string; no highlighting; lines may exceed the width (exception below) |
 | Thematic break | `────` across half the available width (indent-aware) |
 | Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |
 | Link text | underline + color; URL appended per `--links` |
 | Emphasis / strong | italic / bold |
 | Strike | `ESC[9m`; plain mode reproduces the `~~markup~~` |
-| Html block | raw text, dimmed |
+| Html block | raw text, dimmed; lines may exceed the width (exception below) |
+
+**Width exception (verbatim content)**: code fence and HTML block lines
+are emitted verbatim and may exceed the configured width. Wrapping or
+truncating them would corrupt or lose content, so they are the only
+blocks allowed past the width; every other block stays inside it. The
+same trade is documented for tables in §7.2: rectangularity and content
+integrity beat fit.
 
 ---
 
@@ -471,8 +478,9 @@ renderer side of this design is unchanged either way, because the AST in
   appears in the whitespace-filtered plain rendering, so hard-splits and
   cell padding rejoin; non-ASCII characters (which hard-split inside
   table cells and interleave across grid lines) are occurrence-counted
-  instead. Also: no output line exceeds the configured width, and a
-  battery of hostile fragments (unterminated fences, broken entities,
+  instead. Also: no output line exceeds the configured width (the
+  documented exception: verbatim code-fence and HTML-block lines, §5),
+  and a battery of hostile fragments (unterminated fences, broken entities,
   stray pipes, unclosed emphasis, deeply nested containers) degrades to
   literal text without panicking.
 - **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
