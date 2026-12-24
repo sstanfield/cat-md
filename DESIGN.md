@@ -1,0 +1,483 @@
+# cat-md — Design
+
+A `cat`-like command line tool that reads Markdown files (or stdin) and writes
+a formatted, human-friendly plain-text rendering to stdout. The flagship
+feature is **readable table rendering** that adapts to the terminal width;
+general Markdown formatting (headings, lists, quotes, code, emphasis, links)
+is handled throughout.
+
+Status: design for review — no code yet.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+
+- `cat-md file.md` prints a nicely formatted version of the document.
+- **Tables are first-class**: GFM pipe tables render as aligned grids with
+  correct column widths, alignment, and automatic wrapping when they are too
+  wide for the terminal.
+- Works well when piped (`cat-md file.md | less`) and on a TTY (styled,
+  width-aware).
+- Respects terminal conventions: `NO_COLOR`, `TERM=dumb`, non-TTY stdout.
+- Zero or near-zero dependencies (see §9).
+
+### Non-goals (v1)
+
+- Full CommonMark compliance — we target a *pragmatic Markdown subset* that
+  covers what humans actually write (see §6). Edge-case spec purity is not
+  worth dependency weight here.
+- Syntax highlighting of fenced code (would require a large highlighting
+  crate; code is rendered as-is, verbatim).
+- Images (nothing sensible to render in a terminal; alt text is shown).
+- Footnotes, definition lists, raw HTML rendering (HTML blocks are passed
+  through as dimmed text).
+- Paging, editing, live preview, config files.
+
+---
+
+## 2. User experience
+
+```
+cat-md [OPTIONS] [FILE...]
+
+With no FILE, or when FILE is -, read standard input.
+
+Options:
+  -w, --width <COLS>    Output width (default: detected from terminal, else $COLUMNS, else 80)
+      --color <WHEN>    auto: color only on a TTY and unless NO_COLOR (default)
+                        always: force color;  never: plain text
+      --border <STYLE>  utf8: box-drawing borders (default)
+                        ascii: +---+ borders;  none: no borders
+      --links <MODE>    text: render link text only (default, styled)
+                        raw:  also append the URL as "text (url)"
+  -h, --help            Print help
+  -V, --version         Print version
+```
+
+Behavior notes:
+
+- Multiple files are rendered in order, separated by a blank line
+  (matching `cat` semantics).
+- Exit status: `0` success; `1` if any file could not be read (message on
+  stderr); `2` for CLI misuse.
+- A `-` positional reads stdin. Stdin is also used when no files are given
+  (exactly like `cat`).
+- Output is always plain bytes on stdout; color is embedded ANSI escapes
+  only when the color policy allows it.
+
+Example of the core value proposition:
+
+```
+$ cat-md notes.md
+```
+
+```markdown
+| Name   | Region     | Q3 revenue | Notes                    |
+|:-------|:----------:|-----------:|:-------------------------|
+| Acme   | West       |    12,500  | Growing; watch churn     |
+| Globex | International|     980   | Newly acquired           |
+```
+
+renders as (at width 80, borders=none shown for brevity):
+
+```
+ Name   Region         Q3 revenue   Notes
+:------- ------------ -----------: :-------------------------
+ Acme   West                12,500  Growing; watch churn
+ Globex International          980  Newly acquired
+```
+
+and when the document is wider than the terminal, columns wrap instead of
+overflowing:
+
+```
+ Name   Region          Q3 revenue  Notes
+:----- -               --------:   --------------
+ Acme  West                 12,500  Growing;
+                                     watch churn
+ Globex Internation         980     Newly
+        al                          acquired
+```
+
+---
+
+## 3. Architecture
+
+A three-stage pipeline, all in one crate, no async, no streaming complexity:
+
+```
+  input text
+      │
+      ▼
+ ┌─────────┐   line-oriented scan, two passes for tables
+ │  parser  │   text ──► Block tree (AST)
+ └─────────┘
+      │            blocks: Heading, Paragraph, List, Quote, CodeFence,
+      │            Table, ThematicBreak, HtmlBlock; inlines inside text
+      ▼
+ ┌─────────┐   inline spans: Strong, Emphasis, CodeSpan, Link, Image(alt),
+ │ renderer │   Strike, AutoLink, Text, SoftBreak
+ └─────────┘
+      │            renderer: Block ──► styled lines (Vec<StyledLine>)
+      │            StyledLine = Vec<Span { text, style }>; width-aware
+      ▼
+ ┌─────────┐   flatten to bytes, honor color policy
+ │  output  │
+ └─────────┘
+```
+
+Modules:
+
+```
+src/
+  main.rs        entry point: arg parse, file/stdin IO, orchestration
+  args.rs        hand-rolled CLI parser (no clap)
+  term.rs        TTY detection, terminal width, color policy (no deps)
+  ansi.rs        style type + escape-code emit/strip, width of styled text
+  width.rs       display-width measurement and greedy line wrapping
+  md/
+    mod.rs       parse(text) -> Document
+    block.rs     block-level parser (line scanner)
+    inline.rs    inline-span parser (character scanner)
+    tables.rs    GFM pipe-table detection, delimiter/alignment parsing
+  render/
+    mod.rs       render(Document, RenderOpts) -> String
+    blocks.rs    per-block renderers
+    table.rs     table layout algorithm (the important one)
+tests/
+  golden/        *.md input + *.expected output pairs (plain + color)
+```
+
+Everything is synchronous and single-threaded; documents are read fully into
+memory (Markdown files that need streaming are not the target use case).
+
+---
+
+## 4. Data model
+
+```rust
+pub struct Document { pub blocks: Vec<Block> }
+
+pub enum Block {
+    Heading   { level: u8, inline: Vec<Inline> },
+    Paragraph { inline: Vec<Inline> },
+    CodeFence { lang: Option<String>, code: String },       // verbatim
+    HtmlBlock { text: String },
+    ThematicBreak,
+    Quote     { blocks: Vec<Block> },                        // nested
+    List      { items: Vec<ListItem>, ordered: bool, start: u32 },
+    Table     { header: Vec<Cell>, align: Vec<Align>,
+                rows: Vec<Vec<Cell>> },
+}
+
+pub struct ListItem { pub tasks: Option<TaskState>, pub blocks: Vec<Block> }
+pub enum TaskState { Open, Done }
+
+pub struct Cell { pub inline: Vec<Inline> }
+pub enum Align { Left, Center, Right }
+
+pub enum Inline {
+    Text      { text: String },                              // unescaped text
+    SoftBreak,                                                // newline in source
+    HardBreak,
+    Strong    { inline: Vec<Inline> },
+    Emphasis  { inline: Vec<Inline> },
+    Strike    { inline: Vec<Inline> },
+    CodeSpan  { text: String },                               // verbatim
+    Link      { inline: Vec<Inline>, url: String, title: Option<String> },
+    Image     { alt: String },                                // rendered as alt text
+    AutoLink  { url: String },                                // <https://…>
+}
+```
+
+Notes:
+
+- The inline parser produces escaped text (`\*` → `*`, `\|` → `|`,
+  basic entities like `&amp;` `&lt;` in v1; the full entity table is
+  out of scope).
+- The AST is cheap to build and easy to snapshot-test.
+
+---
+
+## 5. Rendering model
+
+The renderer never emits strings directly. It builds `StyledLine`s:
+
+```rust
+pub struct Span<'a> { pub text: &'a str, pub style: Style }
+pub struct StyledLine { pub spans: Vec<Span<'a>> }
+```
+
+- Every renderer function takes a `StyledLine` buffer plus the available
+  width and appends to it. Wrapping happens at line-append time via
+  `width.rs`, so *every* block (including table cells) gets consistent,
+  width-aware wrapping for free.
+- `Style` is a small bitflag set (`Bold, Dim, Italic, Underline, Strike,
+  Color(Palette)`). `ansi.rs` knows how to emit SGR sequences and how to
+  compute the printable width of a span (escapes never count toward width —
+  this is the classic table-alignment bug, designed out from the start).
+- Color policy is decided once in `term.rs` and threaded through as a
+  boolean; when off, `Style` is still carried (for tests and structure) but
+  emitted as nothing.
+
+Per-block visual treatment (v1):
+
+| Block | Rendering |
+|---|---|
+| Heading h1 | bold, colored, `━━━━` underline sized to text |
+| Heading h2 | bold, colored, `────` underline |
+| Heading h3–h6 | bold (h3 underlined), decreasing emphasis via dim |
+| Paragraph | normal text, soft-wrapped, blank line after |
+| Bullet list | `•`/`◦`/`▪` by depth; loose items get blank lines |
+| Ordered list | original numbering preserved |
+| Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
+| Blockquote | `▏` left gutter, content dimmed; nestable |
+| Code fence | content verbatim at original indent; dimmed fence info string; no highlighting |
+| Thematic break | `────` across a fixed fraction of width |
+| Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |
+| Link text | underline + color; URL appended per `--links` |
+| Emphasis / strong | italic / bold |
+| Strike | `ESC[9m` (dim fallback in plain mode) |
+| Html block | raw text, dimmed |
+
+---
+
+## 6. Markdown subset (v1)
+
+Supported:
+
+- ATX (`#`…`######`) and setext (`===`, `---`) headings
+- Paragraphs, hard breaks (two-space / backslash), soft breaks
+- Thematic breaks (`---`, `***`, `___`)
+- Blockquotes, including nesting and lists inside them
+- Bullet (`-`, `*`, `+`) and ordered (`1.` `1)`) lists, nesting by
+  indentation, loose/tight lists
+- Task list items `- [ ]` / `- [x]`
+- Fenced code blocks (```` ``` ```` and `~~~`), info string kept
+- GFM pipe tables (§7) — escaped pipes `\|`, per-column alignment
+- Emphasis (`*x*`, `_x_`), strong (`**x**`, `__x__`), strikethrough
+  (`~~x~~`), inline code, links, images (alt text), autolinks, bare
+  `<https://…>` URLs
+- Basic entity decoding (`&amp; &lt; &gt; &quot;` and numeric)
+
+Deliberately unsupported (documented in `--help`'s long form / README):
+footnotes, definition lists, tables of contents, full HTML handling,
+CommonMark list-literal edge cases. If a construct is unrecognized it is
+rendered as paragraph text — degrading gracefully, never crashing.
+
+### Parser design (why hand-rolled is acceptable)
+
+A *spec-complete* CommonMark parser is genuinely hard — that is the honest
+counterargument to hand-rolling. But cat-md's contract is "render what
+humans write so it's readable", not "be spec-exact". The subset above is
+~1.5–2.5k lines of straightforward, heavily testable code:
+
+- **Block parser**: line-oriented state machine (one pass over lines with
+  a small lookahead buffer). Tables are detected with a two-line lookahead
+  (candidate row + delimiter row), which is why parsing is done in two
+  passes over the line array rather than one streaming pass.
+- **Inline parser**: recursive-descent character scanner over a slice,
+  with a delimiter-run stack for `*`/`_` (simplified: handle matched pairs
+  with the common-rule that runs of different lengths pair up; ambiguous
+  nested cases degrade to literal text rather than misparse).
+
+Risk accepted and mitigated by golden tests: any construct outside the
+subset must render as text, never panic or silently drop content
+(a "no content may be lost" test property is in the test plan).
+
+---
+
+## 7. Table rendering (the flagship feature)
+
+`render/table.rs` implements this algorithm:
+
+### 7.1 Parsing (`md/tables.rs`)
+
+1. A table is a line whose next line is a *delimiter row*: cells matching
+   `^:?-+:?$` (after trimming), with the same cell count ±1.
+2. Alignment per column from the delimiter: `:---` left, `---:` right,
+   `:--:` center, `---` default (left for text, right for numeric columns
+   is a v2 nicety, not v1 — v1 keeps explicit-only alignment).
+3. Cell text is split on unescaped `|` (GFM: pipes inside code spans still
+   split cells; `\|` is the escape). Leading/trailing empty cells from
+   edge pipes are trimmed.
+4. Every cell's text goes through the inline parser, so `**bold**` and
+   `` `code` `` work inside cells.
+
+### 7.2 Layout
+
+Let `W` = output width, `B` = border overhead per column (2 for `| x ` in
+utf8/ascii mode; 4 total per column with separators, 0 with `--border none`).
+
+1. **Measure**: for each column, `nat[i]` = max printable width of its
+   rendered cells (min 1, plus header).
+2. **Fit test**: `sum(nat) + borders ≤ W` → render single-line rows, pad
+   to `nat[i]`, apply per-column alignment inside the cell box. Done —
+   this is the common case.
+3. **Shrink (water-filling)**: otherwise iteratively reduce the widest
+   column by the deficit until `sum ≤ W`, with floor `floor[i]` =
+   longest unbreakable word in column `i` (capped at, say, `W/4`; words
+   longer than the floor get hard-split mid-word). Columns shrink in
+   proportion to their excess over the floor so wide text columns absorb
+   the cut and narrow numeric columns survive intact.
+4. **Wrap**: each cell's inline content is wrapped to its column's final
+   width using the shared `width.rs` word-wrapper (breaks on spaces, then
+   hyphens, then hard-splits). Row height = max wrapped-line count among
+   its cells; shorter cells pad with blank lines (alignment preserved).
+
+### 7.3 Borders and output
+
+- `--border utf8` (default): `┌─┬─┐ │ ├─┼─┤ └─┴─┘` grid, borders dimmed.
+- `--border ascii`: `+--+ | +-+ +--+`, for maximum compatibility.
+- `--border none`: column-aligned text only (nice for `less -S` and diffs).
+- Header row is bold; body rows normal. With `--border none` the header is
+  separated by a `────` rule instead of a top border.
+- Column separator cells keep one space padding each side in bordered
+  modes, so content never touches a border character.
+
+Worked example (width 40, wrapping case) will be covered by golden tests.
+
+---
+
+## 8. Terminal handling (`term.rs`, zero deps)
+
+- **TTY detection**: `std::io::IsTerminal` (stable since 1.70, in std).
+- **Width**:
+  1. `--width` flag if given.
+  2. On Unix: `ioctl(fd, TIOCGWINSZ)` via a hand-declared
+     `extern "C" { fn ioctl(fd: i32, req: u64, ...) -> i32; }` and a
+     local `#[repr(C)] struct Winsize { row: u16, col: u16, .. }`.
+     `TIOCGWINSZ` is `0x40087468` on macOS, `0x5413` on Linux (`cfg!` on
+     OS). This links against the libc that std already links; no crate.
+  3. `$COLUMNS` env var (validated as a sane number).
+  4. Fallback: 80.
+  - Windows: v1 uses `$COLUMNS` / 80 fallback (documented); a proper
+    `GetConsoleScreenBufferInfo` extern can be added later without design
+    change.
+- **Color policy**: color on iff (TTY) AND (`--color=always` OR
+  (`--color=auto` AND not `NO_COLOR` AND `TERM != "dumb"`)). `--color=never`
+  forces plain. Plain mode still aligns tables (width logic is
+  independent of color).
+
+---
+
+## 9. Dependency policy
+
+Rule: **a dependency must solve a problem that is expensive to get right
+ourselves.** Audited candidates (measured with `cargo tree`, Dec 2026):
+
+| Crate | What it gives | Transitive deps | Verdict |
+|---|---|---|---|
+| `unicode-width` 0.2 | Correct display width (CJK, emoji, combining marks) | **0** | **Accept — the one dependency** |
+| `pulldown-cmark` 0.13 | CommonMark parser | 6 (bitflags, getopts, memchr, pulldown-cmark-escape, unicase → unicode-width) | Reject for v1 (see below) |
+| `clap` | Arg parsing | many | Reject — 6 flags is a 200-line hand-rolled parser |
+| `crossterm` / `termcolor` | ANSI / terminal | moderate | Reject — SGR emit is ~100 lines |
+| `terminal_size` | winsize ioctl | libc | Reject — the extern "C" trick in §8 |
+| `textwrap` | Word wrapping | unicode-width | Reject — the wrapper is ~80 lines on top of width.rs |
+| `syntect` etc. | Syntax highlighting | heavy | Reject — non-goal (§1) |
+
+### The `unicode-width` decision
+
+Table alignment is the product. Correct alignment needs correct *display*
+width, and East Asian Wide/Fullwidth ranges, combining marks, and emoji
+width rules are exactly the kind of thing that is easy to believe you have
+right and is silently wrong in production. `unicode-width` is the smallest
+crate in the ecosystem that solves this properly: zero transitive
+dependencies, tiny, stable, and it is already in pulldown-cmark's tree
+anyway. If the project later insists on absolute zero, the escape hatch is
+a local `width_fallback` (~200 lines of range tables) behind a feature
+flag — but that is worse than carrying a 0-dep crate.
+
+### The parser decision (`pulldown-cmark` vs hand-rolled)
+
+`pulldown-cmark` is the industry-standard Rust Markdown parser and would be
+the default choice for a *library*. For cat-md it fails the weight test:
+
+- Its tree drags in 6 crates, including `getopts` — an argument-parsing
+  crate leaking into a parsing library, which is exactly the kind of
+  unearned weight the dependency rule exists to catch.
+- We do not need CommonMark compliance (§1, §6); we need a well-behaved
+  subset that we fully control (graceful degradation, table-cell hook
+  points, no-content-loss guarantees).
+- The subset parser is a few thousand well-tested lines — real work, but
+  *our* work, with zero supply-chain surface, and every line earns its
+  place.
+
+**Decision: v1 ships with exactly one runtime dependency, `unicode-width`.**
+If review prefers zero, we swap in the fallback (§9); if review prefers
+spec compliance, we adopt pulldown-cmark and accept its tree — the
+renderer side of this design is unchanged either way, because the AST in
+§4 is the seam.
+
+---
+
+## 10. Testing strategy
+
+- **Golden tests** (`tests/golden/*.md` → `*.expected.txt`): the primary
+  correctness tool. Two variants per case: plain (no color — easy to read
+  diffs) and color (escapes compared exactly). A tiny in-repo harness
+  (~50 lines, no `insta` dev-dependency) runs them: `cargo test` compares
+  rendered output to the expected file; a `--bless` mode rewrites
+  expectations after visual review.
+- **Property-ish tests**: "no content is lost" — every alphanumeric token
+  of the input appears in the plain rendering (except explicitly dropped
+  markup like HTML tags and image syntax); no output line exceeds the
+  configured width (except unbreakable words); table grids are rectangular
+  at every width from 20 to 200 (fuzz-ish sweep over widths in tests).
+- **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
+  unicode-width), delimiter-row detection, alignment parsing, water-filling
+  shrink, escape handling.
+- **Hand-check corpus**: a `corpus/` directory of real-world-ish Markdown
+  (READMEs, GFM docs, CJK docs) rendered manually during development —
+  not part of CI, part of the eye test.
+
+CI (later): `cargo test`, `cargo clippy -D warnings`, `cargo fmt --check`.
+No other tooling required.
+
+---
+
+## 11. Milestones
+
+| # | Deliverable | Sketch |
+|---|---|---|
+| M0 | Skeleton: args, file/stdin IO, term/width detection, plain pass-through, ANSI module + golden harness | ~1 day |
+| M1 | Block parser + renderer: paragraphs, headings (ATX/setext), hr, quotes, lists, code fences | ~2 days |
+| M2 | Inline parser: emphasis, strong, strike, code spans, links, images, autolinks, entities | ~2 days |
+| M3 | **Tables**: parsing, alignment, fit/water-fill/wrap layout, border styles, golden corpus | ~2–3 days |
+| M4 | Polish: color policy, `--links`, wrapping edge cases, perf check on large files, README | ~1 day |
+
+Each milestone ends with green golden tests; M3 is the review checkpoint
+for the flagship feature.
+
+---
+
+## 12. Risks and open questions
+
+Risks:
+
+1. **Inline-parser ambiguity** (`*`/`_` nesting, list markers inside
+   emphasis). Mitigation: degrade-to-literal policy + golden tests; we
+   accept non-CommonMark output on pathological inputs.
+2. **CJK/emoji width bugs** — mitigated by `unicode-width` and by the
+   rectangular-grid width sweep in tests.
+3. **Wrapping inside narrow columns** produces ugly hyphenless splits for
+   long URLs/words; acceptable, hard-split is documented.
+4. **Scope creep toward a browser** (footnotes, TOC, highlighting) —
+   guarded by the non-goals list; each would need a §9-style weight
+   justification.
+
+Open questions for review:
+
+1. **Default border style**: `utf8` (prettier, needs a UTF-8 locale) vs
+   `ascii` (bulletproof). Current pick: utf8, with `--border ascii`.
+2. **Default link behavior**: text-only (styled) vs text + URL always.
+   Current pick: text-only, `--links raw` for URLs — matches how terminals
+   are usually used, keeps output narrow.
+3. **Numeric-column auto-alignment** (right-align columns that look
+   numeric when no explicit alignment given): cut from v1; worth it?
+4. **Windows support in v1** or documented-as-later (width via env var
+   only)? Current pick: documented-as-later.
+5. Confirm the single `unicode-width` dependency is acceptable under the
+   "as low as possible" rule, or mandate the zero-dep fallback.
