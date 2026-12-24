@@ -21,7 +21,7 @@ Verification stats: (filled by verifier)
 | 1 | Stack overflow crash on deeply nested quotes/lists | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 2 | Quadratic scan in emphasis `find_closer` hangs on adversarial input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
 | 3 | Quadratic scan in link `]`-search hangs on bracket-heavy input | High | Bugs / resource exhaustion | fixed (2026-12-24) |
-| 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | pending |
+| 4 | Blockquote content overflows the width by the gutter (2 cols, more inside lists) | Medium | Bugs | fixed (2026-12-24) |
 | 5 | Nested-list markers duplicate/compound when a list is an item's first block | Medium | Bugs | pending |
 | 6 | Raw newlines survive inside code spans and image alt text | Medium | Bugs | pending |
 | 7 | Thematic break ignores indent and can exceed the width | Low | Bugs | pending |
@@ -101,6 +101,13 @@ Verification stats: (filled by verifier)
 - **Source**: yach review
 
 ### 4. Blockquote content overflows the width by the gutter
+- **Status**: fixed — reproduced (probe: 41 columns at width 40; new
+  golden case `tests/golden/quote_wrap.md` failed the harness width
+  assertion at 82 > 80 before the fix). Fix: `render_quote` renders its
+  inner blocks with an `Opts` width reduced by indent + 2 (the gutter),
+  so prefixed lines stay inside the width; nesting and list indent
+  compound correctly. Golden blessed and reviewed by eye; existing
+  goldens unchanged (their quotes do not wrap at 80).
 - **Severity (initial)**: Medium
 - **Category**: Bugs
 - **Location**: `src/render/blocks.rs:147` (`render_quote`)

@@ -238,7 +238,7 @@ Per-block visual treatment (v1):
 | Bullet list | `•`/`◦`/`▪` by depth; loose items get blank lines |
 | Ordered list | original numbering preserved |
 | Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
-| Blockquote | `▏` left gutter, content dimmed; nestable |
+| Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter |
 | Code fence | content verbatim at original indent; dimmed fence info string; no highlighting |
 | Thematic break | `────` across a fixed fraction of width |
 | Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |

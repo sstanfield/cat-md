@@ -1,0 +1,17 @@
+[1;33mQuote wrapping[0m
+[1;33m━━━━━━━━━━━━━━[0m
+
+[2m▏ [0m[2mA blockquote long enough that its content wraps at eighty columns, so the[0m
+[2m▏ [0m[2mgutter and the wrap width are both visible in the golden output. It keeps[0m
+[2m▏ [0m[2mgoing well past the margin to force at least one wrapped line inside the[0m
+[2m▏ [0m[2mquote.[0m
+
+• item with a quote:
+  [2m▏ [0m[2mA quoted paragraph inside a list item, also long enough to wrap at eighty[0m
+  [2m▏ [0m[2mcolumns, so the indent plus the gutter both matter here.[0m
+
+[2m▏ [0m[2mA nested quote with [0m[1;2mstyle[0m[2m inside, long enough to wrap as well at eighty[0m
+[2m▏ [0m[2mcolumns, so the second gutter level is exercised too.[0m
+
+[2m▏ [0m[2m▏ [0m[2mSecond level, also long enough to wrap at eighty columns once the two[0m
+[2m▏ [0m[2m▏ [0m[2mgutters and the width budget are accounted for by the renderer.[0m

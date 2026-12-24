@@ -145,8 +145,25 @@ fn render_thematic_break(ctx: &Ctx, out: &mut Vec<StyledLine>) {
 }
 
 fn render_quote(blocks: &[Block], ctx: &Ctx, out: &mut Vec<StyledLine>) {
+    // The gutter `▏ ` takes 2 columns, so inner content wraps as if the
+    // terminal were narrower by the indent plus the gutter; prefixed
+    // lines then stay inside the width contract (review finding 4).
+    let inner_width = ctx.opts.width.saturating_sub(ctx.indent + 2).max(1);
+    let inner_opts = Opts {
+        width: inner_width,
+        ..*ctx.opts
+    };
     let mut inner: Vec<StyledLine> = Vec::new();
-    render_blocks(blocks, &ctx.under(0, ctx.depth), true, &mut inner);
+    render_blocks(
+        blocks,
+        &Ctx {
+            opts: &inner_opts,
+            indent: 0,
+            depth: ctx.depth,
+        },
+        true,
+        &mut inner,
+    );
     let gutter = dim_style();
     for line in inner {
         if line.is_empty() {
