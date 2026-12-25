@@ -256,16 +256,16 @@ impl Scanner {
 
     /// Find the start of the next run of `c` that can close an opening
     /// run of length `n`. Code spans and escapes are skipped so their
-    /// characters never pair.
+    /// characters never pair; an unterminated code-span run is literal
+    /// text to the main scanner, which resumes right after it, so the
+    /// search resumes there too instead of ending (review finding 2).
     ///
     /// Scans that ran to the end of input without a closer are cached:
     /// every later opener (the main scanner only ever opens emphasis at a
     /// position it reached on its own, never inside a code span it
     /// consumed) scans a suffix of that region, where no closer can
     /// appear either, so the rescan is skipped and runs of unclosed
-    /// delimiters cost linear time. Scans ending at an unterminated code
-    /// span are *not* cached: the suffix could still contain closers the
-    /// skipped scan never examined.
+    /// delimiters cost linear time.
     fn find_closer(&mut self, c: char, n: usize, from: usize) -> Option<usize> {
         if self.no_closer.get(&c).is_some_and(|&f| from >= f) {
             return None;
@@ -275,8 +275,12 @@ impl Scanner {
             match self.chars[i] {
                 '\\' => i += 2,
                 '`' => {
-                    // Skip a whole code span; an unterminated one ends
-                    // the search (no closer can follow it).
+                    // Skip a whole code span. An unterminated run is
+                    // literal text to the main scanner, which resumes
+                    // right after it, so the search resumes there too
+                    // instead of ending (review finding 2): bailing
+                    // without caching made every later opener rescan
+                    // the same tail.
                     let m = self.run_len_from(i);
                     let mut j = i + m;
                     let mut closed = false;
@@ -293,10 +297,10 @@ impl Scanner {
                             j += 1;
                         }
                     }
-                    if !closed {
-                        return None;
-                    }
-                    i = j;
+                    // m >= 1, so i strictly increases either way: no
+                    // spin, and an unterminated run reaches the
+                    // end-of-input exit below, which caches it.
+                    i = if closed { j } else { i + m };
                 }
                 ch if ch == c => {
                     let m = self.run_len_from(i);
@@ -630,6 +634,27 @@ mod tests {
     }
 
     #[test]
+    fn unterminated_code_span_does_not_go_quadratic() {
+        // find_closer bailed at an unterminated code span without
+        // caching the failure, so every later emphasis opener rescanned
+        // the same tail: the review measured ~95 s for 600 KB of
+        // "*a " runs plus one trailing backtick, and 0.030 s without
+        // the backtick (review finding 2).
+        let mut input = "*a ".repeat(200_000);
+        input.push('`');
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(parse_inlines(&input).len()).unwrap();
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(_) => {}
+            Err(_) => panic!(
+                "quadratic: unclosed emphasis plus an unterminated code span blew the 5 s budget"
+            ),
+        }
+    }
+
+    #[test]
     fn emphasis_pairing() {
         assert_eq!(flat(&parse_inlines("*a*")), "*a*");
         assert_eq!(flat(&parse_inlines("**a**")), "**a**");
@@ -642,6 +667,22 @@ mod tests {
         assert_eq!(flat(&parse_inlines("* a*")), "* a*");
         // Nested: strong containing emphasis.
         assert_eq!(flat(&parse_inlines("**a *b* c**")), "**a *b* c**");
+    }
+
+    #[test]
+    fn emphasis_pairs_past_an_unterminated_code_span() {
+        // An unterminated code-span run is literal text to the main
+        // scanner, which resumes right after it; the closer search must
+        // do the same, pairing the opener with the first run that can
+        // close it (review finding 2). Assert the AST: flat() re-renders
+        // literal asterisks identically.
+        let inlines = parse_inlines("*a `b *c*");
+        assert!(
+            matches!(&inlines[0],
+                Inline::Emphasis { inline }
+                    if matches!(inline.as_slice(), [Inline::Text { text }] if text == "a `b *c")),
+            "expected one emphasis over the whole run: {inlines:?}"
+        );
     }
 
     #[test]
