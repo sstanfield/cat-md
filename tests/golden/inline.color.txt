@@ -25,3 +25,7 @@ Intra_word_underscores stay literal, but [3mreal emphasis[0m works.
 
 A code span may break across source lines: [36mcode span content here[0m renders on one
 logical line, and an image alt alt too.
+
+Cache classes: **a [3mb[0m pairs despite an unclosable ** outer run.
+
+[3ma `b *c[0m pairs past the unterminated span.

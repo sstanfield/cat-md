@@ -26,3 +26,7 @@ Intra_word_underscores stay literal, but _real emphasis_ works.
 A code span may break across source lines: `code span
 content here` renders on one logical line, and an image ![alt
 alt](x.png) too.
+
+Cache classes: **a *b* pairs despite an unclosable ** outer run.
+
+*a `b *c* pairs past the unterminated span.

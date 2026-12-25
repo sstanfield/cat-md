@@ -43,11 +43,15 @@ struct Scanner {
     /// Plain text accumulated since the last structural node.
     buf: String,
     /// Smallest start position for which a full forward scan for a closer
-    /// of char `c` ran to the end of input without finding one. See
-    /// `find_closer`: later openers scan suffixes of that region and fail
-    /// too, so the rescan is skipped — runs of unclosed delimiters cost
-    /// linear time instead of quadratic.
-    no_closer: std::collections::HashMap<char, usize>,
+    /// of char `c` ran to the end of input without finding one, keyed by
+    /// `(c, n >= 2)` — the opener-length class. `len_ok` is the only
+    /// condition that depends on the opener length `n`: a run of length 1
+    /// fails `len_ok` for an opener of length 2+ but closes an opener of
+    /// length 1, so the classes fail independently. An `n == 1` failure
+    /// proves no closer exists for any opener (its `len_ok` is the
+    /// weakest), so its entry serves both classes; an `n >= 2` entry
+    /// serves only `n >= 2` openers (review finding 3). See `find_closer`.
+    no_closer: std::collections::HashMap<(char, bool), usize>,
     /// Smallest text start for which the `]` search ran to the end of
     /// input without finding one. Later searches cover suffixes of that
     /// region and fail too (see `link`), so the rescan is skipped.
@@ -260,14 +264,23 @@ impl Scanner {
     /// text to the main scanner, which resumes right after it, so the
     /// search resumes there too instead of ending (review finding 2).
     ///
-    /// Scans that ran to the end of input without a closer are cached:
-    /// every later opener (the main scanner only ever opens emphasis at a
-    /// position it reached on its own, never inside a code span it
-    /// consumed) scans a suffix of that region, where no closer can
-    /// appear either, so the rescan is skipped and runs of unclosed
-    /// delimiters cost linear time.
+    /// Scans that ran to the end of input without a closer are cached
+    /// per `(char, opener-length class)`: a scan that reached end of
+    /// input without a closer also fails for every suffix of that region
+    /// (`from` grows monotonically), so the rescan is skipped and runs
+    /// of unclosed delimiters cost linear time. The class is `n >= 2`
+    /// because that is the only split `len_ok` makes (review finding 3).
     fn find_closer(&mut self, c: char, n: usize, from: usize) -> Option<usize> {
-        if self.no_closer.get(&c).is_some_and(|&f| from >= f) {
+        // An `n == 1` failure implies an `n >= 2` failure (len_ok is the
+        // only n-dependent condition), so its entry serves both classes;
+        // the reverse does not hold, and an `n == 1` opener must not
+        // consult the `n >= 2` entry.
+        let failed = self
+            .no_closer
+            .get(&(c, n >= 2))
+            .is_some_and(|&f| from >= f)
+            || (n >= 2 && self.no_closer.get(&(c, false)).is_some_and(|&f| from >= f));
+        if failed {
             return None;
         }
         let mut i = from;
@@ -326,8 +339,9 @@ impl Scanner {
                 _ => i += 1,
             }
         }
-        // Ran to the end: no closer exists in this region or any suffix.
-        self.no_closer.entry(c).or_insert(from);
+        // Ran to the end: no closer exists in this region or any suffix
+        // for this opener class.
+        self.no_closer.entry((c, n >= 2)).or_insert(from);
         None
     }
 
@@ -667,6 +681,24 @@ mod tests {
         assert_eq!(flat(&parse_inlines("* a*")), "* a*");
         // Nested: strong containing emphasis.
         assert_eq!(flat(&parse_inlines("**a *b* c**")), "**a *b* c**");
+    }
+
+    #[test]
+    fn emphasis_cache_keys_on_opener_class() {
+        // A failed n >= 2 closer scan used to suppress a run of length 1
+        // that would validly close a length-1 opener: `**a *b*` rendered
+        // entirely literal (review finding 3, a regression from the
+        // cache commit). flat() cannot see the difference — literal
+        // asterisks re-render identically — so assert the AST.
+        let inlines = parse_inlines("**a *b*");
+        assert!(
+            inlines.iter().any(|i| matches!(
+                i,
+                Inline::Emphasis { inline }
+                    if matches!(inline.as_slice(), [Inline::Text { text }] if text == "b")
+            )),
+            "inner emphasis suppressed by the closer cache: {inlines:?}"
+        );
     }
 
     #[test]

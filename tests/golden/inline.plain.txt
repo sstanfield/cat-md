@@ -25,3 +25,7 @@ Link with emphasis inside
 
 A code span may break across source lines: `code span content here` renders on
 one logical line, and an image alt alt too.
+
+Cache classes: **a b pairs despite an unclosable ** outer run.
+
+a `b *c pairs past the unterminated span.
