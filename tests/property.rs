@@ -300,6 +300,34 @@ fn borderless_table_has_no_trailing_pad() {
 }
 
 #[test]
+fn narrow_widths_overflow_only_by_the_container_prefix() {
+    // Quote gutters and list markers are structural columns emitted
+    // outside the wrapped content (review finding 8). The gutter is pure
+    // decoration: when the width cannot hold it beside a content column
+    // it is dropped, so a quote fits the width. A list marker carries
+    // numbering and task state and is never dropped, so a list line may
+    // exceed the width by at most its marker (<= 4 columns here).
+    for width in 1..=8 {
+        let out = render::render("> quote\n", &opts(width));
+        for line in out.lines() {
+            assert!(
+                str_width(line) <= width,
+                "quote width {width}: line {line:?} exceeds the width"
+            );
+        }
+    }
+    for width in 1..=8 {
+        let out = render::render("> quote\n\n- item\n\n1. ordered\n", &opts(width));
+        for line in out.lines() {
+            assert!(
+                str_width(line) <= width + 4,
+                "list width {width}: line {line:?} exceeds the width by more than the marker"
+            );
+        }
+    }
+}
+
+#[test]
 fn hostile_input_degrades_without_panicking() {
     // Each fragment is hostile in a different way; none may panic, and
     // the recoverable text must survive as literal content.
@@ -319,7 +347,7 @@ fn hostile_input_degrades_without_panicking() {
         // Lone pipes: start and end land on the same character. Each
         // panicked the process before the clamp (review finding 1).
         ("| \n|---|\n", &[]),
-        ("a\n|\n|---|\n", &["a"]), // lone pipe interrupting a paragraph
+        ("a\n|\n|---|\n", &["a"]),     // lone pipe interrupting a paragraph
         ("| a |\n|---|\n|\n", &["a"]), // lone pipe as a table body row
     ];
     for (input, expected) in cases {

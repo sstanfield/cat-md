@@ -175,6 +175,12 @@ fn render_quote(blocks: &[Block], ctx: &Ctx, out: &mut Vec<StyledLine>) {
         &mut inner,
     );
     let gutter = dim_style();
+    // The gutter is decoration: when the width cannot hold it beside a
+    // content column, drop it rather than exceed the width (review
+    // finding 8). A list marker cannot be dropped the same way — it
+    // carries numbering and task state — so lists keep the documented
+    // prefix exception (DESIGN.md section 5).
+    let gutter_fits = ctx.opts.width >= ctx.indent + 3;
     for line in inner {
         if line.is_empty() {
             // A blank line inside a quote stays blank; a gutter there
@@ -186,7 +192,9 @@ fn render_quote(blocks: &[Block], ctx: &Ctx, out: &mut Vec<StyledLine>) {
         if ctx.indent > 0 {
             l.push(Span::plain(" ".repeat(ctx.indent)));
         }
-        l.push(Span::new("▏ ", gutter));
+        if gutter_fits {
+            l.push(Span::new("▏ ", gutter));
+        }
         for mut span in line {
             span.style.dim = true;
             l.push(span);
