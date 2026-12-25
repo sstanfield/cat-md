@@ -31,7 +31,7 @@ cat-md [OPTIONS] [FILE...]
 ```
 
 With no FILE, or `-`, reads standard input. Multiple files render in
-order, separated by a blank line, like `cat`.
+order, separated by a blank line (`cat` itself inserts no separator).
 
 | Option | Meaning |
 |---|---|
@@ -41,8 +41,9 @@ order, separated by a blank line, like `cat`.
 | `--links <MODE>` | `text` (default) or `raw` (links also show their URL) |
 | `-h, --help` / `-V, --version` | help / version |
 
-Exit codes: `0` success, `1` read/write failure (remaining files still
-render), `2` usage error.
+Exit codes: `0` success — also when stdout is closed mid-write, like
+`cat`; `1` if a file could not be read (remaining files still render) or
+a write failed; `2` usage error.
 
 Plain mode (`--color never`, piping, dumb terminals) still aligns
 tables: color is decoration, layout never depends on it.

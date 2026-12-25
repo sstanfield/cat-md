@@ -6,7 +6,7 @@ feature is **readable table rendering** that adapts to the terminal width;
 general Markdown formatting (headings, lists, quotes, code, emphasis, links)
 is handled throughout.
 
-Status: design for review — no code yet.
+Status: implemented (M0–M4); this document describes the shipped design.
 
 ---
 
@@ -58,10 +58,12 @@ Options:
 
 Behavior notes:
 
-- Multiple files are rendered in order, separated by a blank line
-  (matching `cat` semantics).
-- Exit status: `0` success; `1` if any file could not be read (message on
-  stderr); `2` for CLI misuse.
+- Multiple files are rendered in order, separated by a blank line (`cat`
+  itself inserts no separator; the blank line keeps rendered documents
+  from running together).
+- Exit status: `0` success — also when stdout is closed mid-write, like
+  `cat`; `1` if any file could not be read (remaining files still render)
+  or a write failed (message on stderr); `2` for CLI misuse.
 - A `-` positional reads stdin. Stdin is also used when no files are given
   (exactly like `cat`).
 - Output is always plain bytes on stdout; color is embedded ANSI escapes
@@ -171,7 +173,8 @@ pub enum Block {
     HtmlBlock { text: String },
     ThematicBreak,
     Quote     { blocks: Vec<Block> },                        // nested
-    List      { items: Vec<ListItem>, ordered: bool, start: u32 },
+    List      { items: Vec<ListItem>, ordered: bool, start: u32,
+                loose: bool },
     Table     { header: Vec<Cell>, align: Vec<Align>,
                 rows: Vec<Vec<Cell>> },
 }
@@ -211,8 +214,8 @@ Notes:
 The renderer never emits strings directly. It builds `StyledLine`s:
 
 ```rust
-pub struct Span<'a> { pub text: &'a str, pub style: Style }
-pub struct StyledLine { pub spans: Vec<Span<'a>> }
+pub struct Span { pub text: String, pub style: Style }
+pub type StyledLine = Vec<Span>;
 ```
 
 - Every renderer function takes a `StyledLine` buffer plus the available
@@ -238,7 +241,7 @@ Per-block visual treatment (v1):
 | Bullet list | `•`/`◦`/`▪` by depth; loose items get blank lines; a nested list as an item's first block replaces the item's indent prefix with its marker instead of compounding |
 | Ordered list | original numbering preserved |
 | Task list | `☐` / `☑` (or `[ ]`/`[x]` in ascii mode) |
-| Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter |
+| Blockquote | `▏` left gutter, content dimmed; nestable; content wraps at width minus indent minus the 2-column gutter; the gutter is dropped when the width cannot hold it beside a content column |
 | Code fence | content verbatim at original indent; dimmed fence info string; no highlighting; lines may exceed the width (exception below) |
 | Thematic break | `────` across half the available width (indent-aware) |
 | Inline code | colored (cyan-ish), backticks dropped (kept in plain mode) |
@@ -249,10 +252,18 @@ Per-block visual treatment (v1):
 
 **Width exception (verbatim content)**: code fence and HTML block lines
 are emitted verbatim and may exceed the configured width. Wrapping or
-truncating them would corrupt or lose content, so they are the only
-blocks allowed past the width; every other block stays inside it. The
-same trade is documented for tables in §7.2: rectangularity and content
-integrity beat fit.
+truncating them would corrupt or lose content. The same trade is
+documented for tables in §7.2: rectangularity and content integrity
+beat fit.
+
+**Container prefixes (documented exception)**: quote gutters (`▏ `, 2
+columns) and list markers (`• `, `1. `, `☐` …) are structural columns
+emitted outside the wrapped content. The quote gutter is pure
+decoration and is dropped when the width cannot hold it beside a
+content column; a list marker carries numbering and task state and is
+never dropped, so at widths narrower than indent + marker + 1 a list
+line exceeds the width by at most its marker. Content is never lost
+either way.
 
 ---
 
@@ -293,11 +304,20 @@ humans write so it's readable", not "be spec-exact". The subset above is
   with a delimiter-run stack for `*`/`_` (simplified: handle matched pairs
   with the common-rule that runs of different lengths pair up; ambiguous
   nested cases degrade to literal text rather than misparse). Failed
-  closer scans are cached per delimiter character: a scan that reached
-  end of input without a closer also fails for every suffix of that
-  region, so runs of unclosed delimiters cost linear instead of quadratic
-  time (hostile-input DoS, review finding 2). The link `]`-search caches
-  its end-of-input failures the same way (finding 3).
+  closer scans are cached per `(delimiter character, opener-length
+  class)`: a scan that reached end of input without a closer also fails
+  for every suffix of that region, so runs of unclosed delimiters cost
+  linear instead of quadratic time (hostile-input DoS). The class is
+  `n >= 2` because that is the only split the length rule makes: a run
+  of length 1 cannot close an opener of length 2+ but can close an
+  opener of length 1, so the classes fail independently. An
+  unterminated code-span run does not end a closer search — the main
+  scanner treats the run as literal text and resumes after it, and the
+  search does the same. The link `]`-search caches its end-of-input
+  failures the same way. Backtick run positions are indexed by run
+  length on first use, so code-span matching is a binary search: an
+  unterminated run costs O(log m), not a scan to the end (distinct
+  unterminated lengths used to cost ~N^1.5).
 
 Risk accepted and mitigated by golden tests: any construct outside the
 subset must render as text, never panic or silently drop content
@@ -370,10 +390,12 @@ has 3 columns of overhead per column plus one edge); `2·(ncols − 1)` for
    with blank lines (alignment preserved). Header and body rows go
    through the same grid-row emitter.
 
-**Documented edge**: when the budget cannot hold every column at its
-floor (absurdly narrow terminals, or tables with many columns), the grid
-overflows the width rather than going ragged or dropping content.
-Rectangularity is the invariant that never bends; fit follows when it can.
+**Documented edge**: when the budget cannot hold the borders plus one
+column per cell (`budget < ncols`), or cannot hold every column at its
+floor, every column is floored at its widest single character — the same
+floor as step 3 — and the grid overflows the width rather than going
+ragged or dropping content. Rectangularity is the invariant that never
+bends; fit follows when it can.
 
 ### 7.3 Borders and output
 
@@ -473,17 +495,20 @@ renderer side of this design is unchanged either way, because the AST in
   the render width.
 - **Sweep test** (`tests/table_sweep.rs`): table grids stay rectangular
   at every width from 20 to 200, in all border styles and with color on
-  or off (measured with SGR escapes removed).
+  or off (measured with SGR escapes removed); a second sweep covers the
+  absurdly narrow widths 1..=24, where the grid overflows the width
+  (the §7.2 edge) but stays rectangular.
 - **Property tests** (`tests/property.rs`): "no content is lost" — every
   alphanumeric token of the input (≥2 chars, after stripping markup the
   renderer transforms or drops: entities, image URLs, task markers)
   appears in the whitespace-filtered plain rendering, so hard-splits and
   cell padding rejoin; non-ASCII characters (which hard-split inside
   table cells and interleave across grid lines) are occurrence-counted
-  instead. Also: no output line exceeds the configured width (the
-  documented exception: verbatim code-fence and HTML-block lines, §5),
-  and a battery of hostile fragments (unterminated fences, broken entities,
-  stray pipes, unclosed emphasis, deeply nested containers) degrades to
+  instead. Also: no output line exceeds the configured width beyond the
+  documented exceptions (verbatim code-fence and HTML-block lines; list
+  markers at extreme narrow widths — §5), and a battery of hostile
+  fragments (unterminated fences, broken entities, stray pipes, lone
+  pipes, unclosed emphasis, deeply nested containers) degrades to
   literal text without panicking.
 - **Unit tests**: width/wrap edge cases (CJK, emoji, combining marks via
   unicode-width; wide characters in columns narrower than themselves),
