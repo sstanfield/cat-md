@@ -14,14 +14,16 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
 
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
     let args = match args::parse(argv) {
         Ok(a) => a,
         Err(CliError::Help) => {
-            print!("{}", args::help_text());
+            write_stdout(&mut out, &args::help_text());
             exit(0);
         }
         Err(CliError::Version) => {
-            println!("cat-md {}", args::VERSION);
+            write_stdout(&mut out, &format!("cat-md {}\n", args::VERSION));
             exit(0);
         }
         Err(CliError::Usage(msg)) => {
@@ -45,8 +47,6 @@ fn main() {
         args.files.clone()
     };
 
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
     let mut failed = false;
     for (i, file) in files.iter().enumerate() {
         if i > 0 {
@@ -95,4 +95,14 @@ fn read_input(file: &str) -> std::io::Result<String> {
 fn write_error(e: &std::io::Error) {
     // stdout itself failed; stderr is the only channel left.
     eprintln!("cat-md: stdout: {e}");
+}
+
+/// Write text to stdout with the documented failure behavior. The
+/// `print!`/`println!` macros panic on a write error instead of
+/// degrading (review finding 6).
+fn write_stdout(out: &mut impl Write, text: &str) {
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|_| out.flush()) {
+        write_error(&e);
+        exit(1);
+    }
 }
