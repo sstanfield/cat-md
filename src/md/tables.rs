@@ -20,7 +20,13 @@ pub fn split_row(line: &str) -> Vec<String> {
     // Edge pipes are delimiters only when unescaped: a row ending in
     // `\|` keeps its pipe as cell content.
     let start = usize::from(t.starts_with('|'));
-    let end = t.len() - usize::from(trailing_unescaped_pipe(t));
+    // A lone unescaped pipe ("|") puts both edges on the same
+    // character: clamp so the slice stays valid and the row degrades
+    // to one empty cell instead of panicking (review finding 1).
+    let end = t
+        .len()
+        .saturating_sub(usize::from(trailing_unescaped_pipe(t)))
+        .max(start);
     let t = &t[start..end];
     let mut cells = Vec::new();
     let mut cur = String::new();
@@ -166,5 +172,17 @@ mod tests {
             ["a", "b c"]
         );
         assert_eq!(normalize_row(vec!["a".into(), "b".into()], 2), ["a", "b"]);
+    }
+
+    #[test]
+    fn lone_pipe_degrades_to_an_empty_cell() {
+        // A line that trims to "|" puts start (1) and end (0) on the
+        // same character: &t[1..0] panicked the process (exit 101) on
+        // every reachable path — header candidate, paragraph
+        // interruption, table body row (review finding 1). The row must
+        // degrade to one empty cell instead.
+        assert_eq!(split_row("|"), ["".to_string()]);
+        assert_eq!(split_row("  |  "), ["".to_string()]);
+        assert!(delimiter_aligns("|").is_none()); // no delimiter cells
     }
 }

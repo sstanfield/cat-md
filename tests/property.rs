@@ -264,6 +264,11 @@ fn hostile_input_degrades_without_panicking() {
             "| one || two |\n|---|---|---|\n",
             &["one", "two"], // empty middle cell
         ),
+        // Lone pipes: start and end land on the same character. Each
+        // panicked the process before the clamp (review finding 1).
+        ("| \n|---|\n", &[]),
+        ("a\n|\n|---|\n", &["a"]), // lone pipe interrupting a paragraph
+        ("| a |\n|---|\n|\n", &["a"]), // lone pipe as a table body row
     ];
     for (input, expected) in cases {
         let out = render::render(input, &opts(80));

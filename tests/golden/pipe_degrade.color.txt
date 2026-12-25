@@ -1,0 +1,14 @@
+[2m┌───┐[0m
+[2m│[0m   [2m│[0m
+[2m├───┤[0m
+[2m│[0m x [2m│[0m
+[2m└───┘[0m
+
+A lone pipe also interrupts a paragraph:
+
+a
+
+[2m┌───┐[0m
+[2m│[0m   [2m│[0m
+[2m├───┤[0m
+[2m└───┘[0m
