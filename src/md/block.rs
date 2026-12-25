@@ -705,7 +705,10 @@ fn expand_tabs(line: &str) -> String {
             col += pad;
         } else {
             out.push(c);
-            col += UnicodeWidthChar::width(c).unwrap_or(1);
+            // str_width counts a control character as 0 columns; the
+            // tab-stop tracker must agree, or a tab after a control char
+            // lands a column off per control char (review finding 10).
+            col += UnicodeWidthChar::width(c).unwrap_or(0);
         }
     }
     out
@@ -787,6 +790,14 @@ mod tests {
         assert_eq!(expand_tabs("a\tb"), "a   b");
         assert_eq!(expand_tabs("\tx"), "    x");
         assert_eq!(expand_tabs("日本\tx"), "日本    x"); // width-tracked stop: col 4 -> next stop 8
+    }
+
+    #[test]
+    fn tab_stops_agree_with_display_width_for_control_chars() {
+        // str_width counts a control character as 0 columns; the tab-stop
+        // tracker must agree, or a tab after a control char lands a
+        // column off per control char (review finding 10).
+        assert_eq!(expand_tabs("\u{1}x\t y"), "\u{1}x    y");
     }
 
     #[test]
