@@ -56,6 +56,12 @@ struct Scanner {
     /// input without finding one. Later searches cover suffixes of that
     /// region and fail too (see `link`), so the rescan is skipped.
     no_rb: Option<usize>,
+    /// Backtick run starts grouped by run length, built on first use.
+    /// Code-span matching is then a binary search instead of a forward
+    /// scan: an unterminated run costs O(log m), not a scan to the end
+    /// (review finding 9).
+    code_runs: std::collections::HashMap<usize, Vec<usize>>,
+    code_runs_built: bool,
 }
 
 impl Scanner {
@@ -67,6 +73,8 @@ impl Scanner {
             buf: String::new(),
             no_closer: std::collections::HashMap::new(),
             no_rb: None,
+            code_runs: std::collections::HashMap::new(),
+            code_runs_built: false,
         }
     }
 
@@ -127,6 +135,35 @@ impl Scanner {
         self.run_len_from(self.pos)
     }
 
+    /// Collect every backtick run start, grouped by run length. One
+    /// O(N) pass, done on first use; after that `next_code_run` is a
+    /// binary search (review finding 9).
+    fn index_code_runs(&mut self) {
+        if self.code_runs_built {
+            return;
+        }
+        let mut i = 0usize;
+        while i < self.chars.len() {
+            if self.chars[i] == '`' {
+                let m = self.run_len_from(i);
+                self.code_runs.entry(m).or_default().push(i);
+                i += m;
+            } else {
+                i += 1;
+            }
+        }
+        self.code_runs_built = true;
+    }
+
+    /// The first backtick run of length `n` starting after `after`, if
+    /// any. Runs are maximal, so no run can start inside the run at
+    /// `after`; the caller's own run never matches.
+    fn next_code_run(&self, n: usize, after: usize) -> Option<usize> {
+        let starts = self.code_runs.get(&n)?;
+        let idx = starts.partition_point(|&s| s <= after);
+        starts.get(idx).copied()
+    }
+
     /// `\` handling: punctuation escapes, `\`+newline is a hard break,
     /// anything else is a literal backslash.
     fn escape(&mut self) {
@@ -175,35 +212,27 @@ impl Scanner {
     /// both ends have one (GFM).
     fn code_span(&mut self) {
         let n = self.run_len();
-        let mut i = self.pos + n;
-        while i < self.chars.len() {
-            if self.chars[i] == '`' {
-                let m = self.run_len_from(i);
-                if m == n {
-                    // Source newlines become spaces (CommonMark): paragraph
-                    // text is joined with \n, and a raw newline here would
-                    // split one logical output line (review finding 6).
-                    let content: String = self.chars[self.pos + n..i]
-                        .iter()
-                        .map(|&c| if c == '\n' { ' ' } else { c })
-                        .collect();
-                    self.flush();
-                    self.out.push(Inline::CodeSpan {
-                        text: strip_one_space_pair(&content),
-                    });
-                    self.pos = i + m;
-                    return;
-                }
-                i += m; // a run of another length is literal content
-            } else {
-                i += 1;
+        self.index_code_runs();
+        let Some(close) = self.next_code_run(n, self.pos) else {
+            // Unterminated: the backticks are text.
+            for _ in 0..n {
+                self.buf.push('`');
             }
-        }
-        // Unterminated: the backticks are text.
-        for _ in 0..n {
-            self.buf.push('`');
-        }
-        self.pos += n;
+            self.pos += n;
+            return;
+        };
+        // Source newlines become spaces (CommonMark): paragraph text is
+        // joined with \n, and a raw newline here would split one logical
+        // output line (review finding 6).
+        let content: String = self.chars[self.pos + n..close]
+            .iter()
+            .map(|&c| if c == '\n' { ' ' } else { c })
+            .collect();
+        self.flush();
+        self.out.push(Inline::CodeSpan {
+            text: strip_one_space_pair(&content),
+        });
+        self.pos = close + n;
     }
 
     /// `*`/`_` emphasis with a simplified delimiter rule: an opening run
@@ -275,10 +304,7 @@ impl Scanner {
         // only n-dependent condition), so its entry serves both classes;
         // the reverse does not hold, and an `n == 1` opener must not
         // consult the `n >= 2` entry.
-        let failed = self
-            .no_closer
-            .get(&(c, n >= 2))
-            .is_some_and(|&f| from >= f)
+        let failed = self.no_closer.get(&(c, n >= 2)).is_some_and(|&f| from >= f)
             || (n >= 2 && self.no_closer.get(&(c, false)).is_some_and(|&f| from >= f));
         if failed {
             return None;
@@ -288,32 +314,18 @@ impl Scanner {
             match self.chars[i] {
                 '\\' => i += 2,
                 '`' => {
-                    // Skip a whole code span. An unterminated run is
-                    // literal text to the main scanner, which resumes
-                    // right after it, so the search resumes there too
-                    // instead of ending (review finding 2): bailing
-                    // without caching made every later opener rescan
-                    // the same tail.
+                    // Skip a whole code span via the run index. An
+                    // unterminated run is literal text to the main
+                    // scanner, which resumes right after it, so the
+                    // search resumes there too instead of ending
+                    // (review finding 2): bailing without caching made
+                    // every later opener rescan the same tail.
                     let m = self.run_len_from(i);
-                    let mut j = i + m;
-                    let mut closed = false;
-                    while j < self.chars.len() {
-                        if self.chars[j] == '`' {
-                            let k = self.run_len_from(j);
-                            if k == m {
-                                closed = true;
-                                j += k;
-                                break;
-                            }
-                            j += k;
-                        } else {
-                            j += 1;
-                        }
-                    }
-                    // m >= 1, so i strictly increases either way: no
-                    // spin, and an unterminated run reaches the
-                    // end-of-input exit below, which caches it.
-                    i = if closed { j } else { i + m };
+                    self.index_code_runs();
+                    i = match self.next_code_run(m, i) {
+                        Some(close) => close + m,
+                        None => i + m,
+                    };
                 }
                 ch if ch == c => {
                     let m = self.run_len_from(i);
@@ -665,6 +677,28 @@ mod tests {
             Err(_) => panic!(
                 "quadratic: unclosed emphasis plus an unterminated code span blew the 5 s budget"
             ),
+        }
+    }
+
+    #[test]
+    fn distinct_length_code_runs_stay_linear() {
+        // Every backtick run the main scanner reaches scans forward for
+        // a matching run; runs of distinct unterminated lengths made the
+        // family cost ~N^1.5 (the review measured 3.9 MB in 2.5 s).
+        // 4000 distinct runs (~8 MB) exceed a 5 s budget without the run
+        // index (review finding 9).
+        let mut input = String::new();
+        for k in 1..=4000 {
+            input.push_str(&"`".repeat(k));
+            input.push_str("a ");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(parse_inlines(&input).len()).unwrap();
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(_) => {}
+            Err(_) => panic!("superlinear code-span scanning blew the 5 s budget"),
         }
     }
 
