@@ -2,10 +2,10 @@
 //! widths, fit or water-fill shrink, wrap cells, assemble with borders.
 //!
 //! Grids stay rectangular at every output width; `tests/table_sweep.rs`
-//! proves it for widths 20..=200. One documented edge: when the available
-//! width cannot hold every column at its floor (absurdly narrow terminals
-//! or very wide tables), the grid overflows the width rather than going
-//! ragged or dropping content.
+//! proves it for widths 1..=24 and 20..=200. One documented edge: when
+//! the available width cannot hold every column at its floor (absurdly
+//! narrow terminals or very wide tables), the grid overflows the width
+//! rather than going ragged or dropping content.
 
 use unicode_width::UnicodeWidthChar;
 
@@ -140,10 +140,14 @@ pub(super) fn render_table(
             shrink(&mut widths, &floors, budget);
         }
     } else {
-        // Absurdly narrow: one column per cell, and the grid overflows
-        // (documented edge above).
-        for w in widths.iter_mut() {
-            *w = 1;
+        // Absurdly narrow: floor every column at its widest character
+        // so the grid stays rectangular; the grid overflows the width —
+        // the documented edge — rather than going ragged (review finding
+        // 4). Natural widths are never below this floor, so the grid is
+        // the minimum that stays rectangular.
+        let chars = char_floors(&header_lines, &body_lines, ncols);
+        for (w, f) in widths.iter_mut().zip(&chars) {
+            *w = *f;
         }
     }
 
@@ -324,10 +328,10 @@ fn floors(
     budget: usize,
 ) -> Vec<usize> {
     let cap = (budget / ncols).max(1);
+    let chars = char_floors(header_lines, body_lines, ncols);
     (0..ncols)
         .map(|col| {
             let mut longest = 1;
-            let mut widest_char = 1;
             let segs = header_lines[col]
                 .iter()
                 .chain(body_lines.iter().flat_map(|r| r[col].iter()));
@@ -336,11 +340,33 @@ fn floors(
                 for word in text.split_whitespace() {
                     longest = longest.max(str_width(word));
                 }
+            }
+            longest.min(cap).max(chars[col])
+        })
+        .collect()
+}
+
+/// The widest single character per column (minimum 1): a column narrower
+/// than that would emit the character alone on a line wider than the
+/// column and the grid would go ragged (review finding 4).
+fn char_floors(
+    header_lines: &[Vec<StyledLine>],
+    body_lines: &[Vec<Vec<StyledLine>>],
+    ncols: usize,
+) -> Vec<usize> {
+    (0..ncols)
+        .map(|col| {
+            let mut widest_char = 1;
+            let segs = header_lines[col]
+                .iter()
+                .chain(body_lines.iter().flat_map(|r| r[col].iter()));
+            for seg in segs {
+                let text: String = seg.iter().map(|s| s.text.as_str()).collect();
                 for c in text.chars() {
                     widest_char = widest_char.max(c.width().unwrap_or(1));
                 }
             }
-            longest.min(cap).max(widest_char)
+            widest_char
         })
         .collect()
 }

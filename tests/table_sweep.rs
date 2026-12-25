@@ -1,6 +1,8 @@
 //! Table grid sweep: at every width in 20..=200 the grid must stay
 //! rectangular and inside the terminal (DESIGN.md section 7, AGENTS.md
-//! "Rules that are easy to break").
+//! "Rules that are easy to break"); a second sweep covers the absurdly
+//! narrow widths 1..=24, where the grid overflows the width (the
+//! documented edge) but stays rectangular.
 //!
 //! Bordered styles must produce lines of one display width (the grid is
 //! rectangular); borderless output has no edges to align to, so it is
@@ -93,6 +95,39 @@ fn borderless_fits_width() {
                     w <= width,
                     "width {width}: overflow {line:?} ({w} > {width})"
                 );
+            }
+        }
+    }
+}
+
+/// Two columns with a CJK cell: the narrow-width probe.
+const CJK_TABLE: &str = "\
+| 日 | b |
+|---|---|
+| 本 | x |
+";
+
+/// Absurdly narrow widths, below the main sweep's floor: every column is
+/// floored at its widest character, so the grid stays rectangular even
+/// though it overflows the width — the documented edge (DESIGN.md section
+/// 7.2; review finding 4). A width-1 column would emit the CJK character
+/// alone on a line wider than the column and the grid would go ragged.
+#[test]
+fn narrow_grids_stay_rectangular() {
+    for width in 1..=24 {
+        for border in [BorderStyle::Utf8, BorderStyle::Ascii] {
+            for color in [false, true] {
+                let out = render(CJK_TABLE, width, color, border);
+                let lines: Vec<&str> = out.lines().filter(|l| !l.is_empty()).collect();
+                assert!(!lines.is_empty(), "empty output at width {width}");
+                let w0 = visible_width(lines[0]);
+                for line in &lines {
+                    assert_eq!(
+                        visible_width(line),
+                        w0,
+                        "width {width} ({border:?}, color={color}): ragged line {line:?}"
+                    );
+                }
             }
         }
     }
