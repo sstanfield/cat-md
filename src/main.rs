@@ -19,11 +19,16 @@ fn main() {
     let args = match args::parse(argv) {
         Ok(a) => a,
         Err(CliError::Help) => {
-            write_stdout(&mut out, &args::help_text());
+            if let Err(e) = write_stdout(&mut out, &args::help_text()) {
+                write_failed(&e);
+            }
             exit(0);
         }
         Err(CliError::Version) => {
-            write_stdout(&mut out, &format!("cat-md {}\n", args::VERSION));
+            let version = format!("cat-md {}\n", args::VERSION);
+            if let Err(e) = write_stdout(&mut out, &version) {
+                write_failed(&e);
+            }
             exit(0);
         }
         Err(CliError::Usage(msg)) => {
@@ -95,13 +100,13 @@ fn write_error(e: &std::io::Error) {
     eprintln!("cat-md: stdout: {e}");
 }
 
-/// Write text to stdout with the documented failure behavior. The
-/// `print!`/`println!` macros panic on a write error instead of
-/// degrading (review finding 6).
-fn write_stdout(out: &mut impl Write, text: &str) {
-    if let Err(e) = out.write_all(text.as_bytes()).and_then(|_| out.flush()) {
-        write_failed(&e);
-    }
+/// Write text to stdout, reporting failures instead of panicking: the
+/// `print!`/`println!` macros panic on a write error (review finding
+/// 6). Returns the error so callers apply `write_failed`'s exit policy;
+/// split out this way so the degradation is unit-testable without
+/// exiting the test process.
+fn write_stdout(out: &mut impl Write, text: &str) -> std::io::Result<()> {
+    out.write_all(text.as_bytes()).and_then(|_| out.flush())
 }
 
 /// A failed stdout write: a consumer that closed the pipe is normal for
@@ -113,4 +118,40 @@ fn write_failed(e: &std::io::Error) -> ! {
     }
     write_error(e);
     exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stdout that fails every write, with a selectable error kind.
+    struct FailingWriter(std::io::ErrorKind);
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(self.0, "stdout failed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_stdout_writes_and_reports_errors() {
+        // The happy path writes the text through, like print! would.
+        let mut buf = Vec::new();
+        assert!(write_stdout(&mut buf, "cat-md 1.0\n").is_ok());
+        assert_eq!(buf, b"cat-md 1.0\n");
+
+        // A failed write surfaces as an error — never a panic — and keeps
+        // its kind, so write_failed can still tell a closed pipe (silent
+        // exit 0) from a real failure (report, exit 1).
+        let mut err = FailingWriter(std::io::ErrorKind::Other);
+        let e = write_stdout(&mut err, "help text\n").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::Other);
+
+        let mut pipe = FailingWriter(std::io::ErrorKind::BrokenPipe);
+        let e = write_stdout(&mut pipe, "help text\n").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe);
+    }
 }
