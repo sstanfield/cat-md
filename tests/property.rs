@@ -248,6 +248,58 @@ fn deep_nesting_degrades_without_crashing() {
 }
 
 #[test]
+fn verbatim_lines_keep_their_trailing_whitespace() {
+    // trim_end at flatten time stripped trailing spaces and tabs from
+    // verbatim code and HTML lines, and trailing U+00A0 from decoded
+    // entities: input whitespace, not layout padding (review finding 5).
+    // A tab expands to spaces at parse time; the expansion must survive
+    // too.
+    let input = "```\nfoo   \nbar\t\n```\n\n<p>baz  \n";
+    let out = render::render(input, &opts(80));
+    assert!(
+        out.contains("foo   "),
+        "fence line lost its trailing spaces: {out:?}"
+    );
+    assert!(
+        out.contains("bar "),
+        "fence line lost its tab-expanded trailing space: {out:?}"
+    );
+    assert!(
+        out.contains("baz  "),
+        "html line lost its trailing spaces: {out:?}"
+    );
+    let nbsp = render::render("end&nbsp;\n", &opts(80));
+    assert!(
+        nbsp.ends_with("\u{a0}\n"),
+        "trailing nbsp dropped: {nbsp:?}"
+    );
+}
+
+#[test]
+fn borderless_table_has_no_trailing_pad() {
+    // The borderless last column's alignment pad is trailing: it must be
+    // trimmed where it is created (push_row), never at flatten time,
+    // where verbatim content's own whitespace would be cut too (review
+    // finding 5).
+    let out = render::render(
+        "| a | bbbb |\n|---|---|\n| c | d |\n",
+        &Opts {
+            width: 40,
+            color: false,
+            border: BorderStyle::None,
+            links: LinksMode::Text,
+        },
+    );
+    assert!(out.contains("bbbb"), "table lost content: {out:?}");
+    for line in out.lines() {
+        assert!(
+            !line.ends_with(' '),
+            "borderless line carries trailing pad: {line:?}"
+        );
+    }
+}
+
+#[test]
 fn hostile_input_degrades_without_panicking() {
     // Each fragment is hostile in a different way; none may panic, and
     // the recoverable text must survive as literal content.

@@ -246,7 +246,12 @@ fn push_row(
     for (col, cell) in cells.iter().enumerate() {
         let line = cell.get(r).cloned().unwrap_or_default();
         let a = align.get(col).copied().unwrap_or(Align::Left);
-        let aligned = align_spans(line, widths[col], a);
+        // The borderless last column has no right edge: its alignment
+        // pad is trailing. Drop it here, where the pad is created —
+        // never at flatten time, where verbatim content's own trailing
+        // whitespace would be cut too (review finding 5).
+        let trim_trailing = glyphs.is_none() && col + 1 == cells.len();
+        let aligned = align_spans(line, widths[col], a, trim_trailing);
         if glyphs.is_some() {
             spans.push(Span::plain(" "));
         }
@@ -263,12 +268,16 @@ fn push_row(
 
 /// Pad a line to exactly `width` columns, honoring alignment. Lines
 /// already at or over the width pass through (the wrapper guarantees fit).
-fn align_spans(line: StyledLine, width: usize, align: Align) -> StyledLine {
+/// `trim_trailing` drops the pad at the *right* edge — used for the
+/// borderless last column, whose pad is trailing. Content is never
+/// touched: only the pad spans align_spans itself adds can be dropped
+/// (review finding 5).
+fn align_spans(line: StyledLine, width: usize, align: Align, trim_trailing: bool) -> StyledLine {
     let pad = width.saturating_sub(spans_width(&line));
     match align {
         Align::Left => {
             let mut l = line;
-            if pad > 0 {
+            if pad > 0 && !trim_trailing {
                 l.push(Span::plain(" ".repeat(pad)));
             }
             l
@@ -289,7 +298,7 @@ fn align_spans(line: StyledLine, width: usize, align: Align) -> StyledLine {
                 l.push(Span::plain(" ".repeat(left)));
             }
             l.extend(line);
-            if right > 0 {
+            if right > 0 && !trim_trailing {
                 l.push(Span::plain(" ".repeat(right)));
             }
             l
@@ -475,12 +484,23 @@ mod tests {
     #[test]
     fn align_pads_to_width() {
         let line = vec![Span::plain("ab")];
-        assert_eq!(spans_width(&align_spans(line.clone(), 6, Align::Left)), 6);
-        assert_eq!(spans_width(&align_spans(line.clone(), 6, Align::Right)), 6);
-        assert_eq!(spans_width(&align_spans(line, 6, Align::Center)), 6);
+        assert_eq!(
+            spans_width(&align_spans(line.clone(), 6, Align::Left, false)),
+            6
+        );
+        assert_eq!(
+            spans_width(&align_spans(line.clone(), 6, Align::Right, false)),
+            6
+        );
+        assert_eq!(spans_width(&align_spans(line, 6, Align::Center, false)), 6);
         // Center splits: extra column goes right.
-        let centered = align_spans(vec![Span::plain("ab")], 5, Align::Center);
+        let centered = align_spans(vec![Span::plain("ab")], 5, Align::Center, false);
         assert_eq!(centered[0].text, " ");
+        // trim_trailing drops the right-edge pad, never content.
+        let trimmed = align_spans(vec![Span::plain("ab")], 5, Align::Left, true);
+        assert_eq!(spans_width(&trimmed), 2);
+        let trimmed = align_spans(vec![Span::plain("ab")], 5, Align::Center, true);
+        assert_eq!(spans_width(&trimmed), 3); // left pad kept
     }
 
     #[test]

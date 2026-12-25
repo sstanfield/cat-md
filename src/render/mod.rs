@@ -41,9 +41,11 @@ pub fn render(input: &str, opts: &Opts) -> String {
         for span in line {
             text.push_str(&ansi::styled(&span.text, span.style, opts.color));
         }
-        // Layout padding can leave trailing spaces; they are invisible
-        // and noisy in diffs and pipes.
-        out.push_str(text.trim_end());
+        // No trim here: trailing whitespace can be verbatim content
+        // (code fence, HTML block, decoded entities). Layout padding is
+        // trimmed where it is created (push_row), never at flatten time
+        // (review finding 5).
+        out.push_str(&text);
     }
     if !out.is_empty() {
         out.push('\n');
