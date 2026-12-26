@@ -19,7 +19,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         toolchain: [stable, "1.97"] # 1.97 is the MSRV (Cargo.toml rust-version)
     steps:
-      - uses: actions/checkout@v4
+      # v7 targets the Node 24 action runtime (v4's node20 is deprecated
+      # platform-wide); its fork-PR blocking change only affects
+      # pull_request_target/workflow_run, which this workflow does not use.
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
